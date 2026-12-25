@@ -2,7 +2,8 @@
 // for a tile, this fetches its data and map image, builds its big buildings, collision and surface map, and sends
 // them back as transferable typed arrays; then, piece by piece as the camera comes near, the houses, streets, lamps
 // and trees. The page (mpls-city.js) only wraps the arrays in geometries.
-import { setGround, setHeroes, setPalette, buildTile, buildDetail, groundGrid, waterArrays, cityXZ, ROAD_KINDS, fitTrees, fitLamps, bridgeList, bridgeMeshes, setDecks } from './mpls-geo.js';
+import { setStreets } from './mpls-streets.js';
+import { setGround, setHeroes, setPalette, buildTile, buildDetail, groundGrid, waterArrays, cityXZ, ROAD_KINDS, fitTrees, fitLamps, fitStreetside, bridgeList, bridgeMeshes, setDecks } from './mpls-geo.js';
 import { buildSidewalks } from './mpls-blocks.js';
 
 const tiles = new Map();       // key -> { raw: piece -> detail records, atlas }
@@ -113,6 +114,7 @@ async function loadTile({ key, x0, z0, tile, small }) {
   const cell = (v, o) => Math.min(SURF_N - 1, Math.max(0, Math.floor((v - o) / tile * SURF_N)));
   const at = (x, z) => cell(z, z0) * SURF_N + cell(x, x0);
   fitTrees(data, x0, z0, tile, { wetAt: (x, z) => wet[at(x, z)] === 1, grassAt: (x, z) => surface[at(x, z)] === 0, sidewalkAt: await sidewalks, bridges });
+  fitStreetside(data);
   const built = buildTile(x0, z0, tile, data, isStadium, await sidewalks);
   const atlas = data.sn.length ? signAtlas(data.sn) : null;
   tiles.set(key, { raw: built.raw, atlas });
@@ -138,7 +140,8 @@ self.onmessage = async ({ data: msg }) => {
         const cells = bridgeMeshes(bridges);
         self.postMessage({ type: 'bridges', cells }, buffersOf(cells));
       }
-      sidewalks = fetch(new URL('../data/roads.json', base)).then((r) => r.json()).then(buildSidewalks)
+      sidewalks = fetch(new URL('../data/roads.json', base)).then((r) => r.json())
+        .then((graph) => { setStreets(graph); return buildSidewalks(graph); })
         .catch(() => Object.assign(() => null, { walkOf: () => null }));
       stadiumXZ = cityXZ(44.97372, -93.25748);
       return;
@@ -149,6 +152,7 @@ self.onmessage = async ({ data: msg }) => {
       return;
     }
     if (msg.type === 'detail') {
+      await sidewalks;                             // (the streets' corners)
       const t = tiles.get(msg.key), T = t?.raw.get(msg.piece);
       const out = { type: 'detail', key: msg.key, piece: msg.piece, detail: T ? buildDetail(T, t.atlas) : null };
       if (out.detail) fitLamps(out.detail, T, await sidewalks);   // [Mpls] none standing in a street

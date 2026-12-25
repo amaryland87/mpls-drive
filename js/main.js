@@ -91,7 +91,7 @@ async function initApp() {
   controllerManager.nearColliders = (x, z, r) => city.nearColliders(x, z, r);
   controllerManager.getGroundHeight = (x, z, mode = 'person') => {
     const e = controllerManager.entities?.[mode];
-    return city.surfaceY(x, z, e ? e.position.y + 0.5 : Infinity);
+    return (mode === 'helicopter' ? city.surfaceY : city.walkY)(x, z, e ? e.position.y + 0.5 : Infinity);
   };
   // Every mode starts on Nicollet Mall, downtown, the first time
   {

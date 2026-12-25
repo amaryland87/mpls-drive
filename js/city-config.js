@@ -14,7 +14,7 @@ const EDGE_IN = 150; // the player is kept this far inside the map's edge
 // there is no harbour.
 const ISLAND_BOUNDS = {
   minX: MAP.x0 + EDGE_IN, maxX: MAP.x1 - EDGE_IN, minZ: MAP.z0 + EDGE_IN, maxZ: MAP.z1 - EDGE_IN,
-  sidewalkHeight: 0.02, waterLevel: -40
+  sidewalkHeight: 0.13, waterLevel: -40
 };
 // The whole map is open to the sky (tsl-materials.js darkens the sky light in Manhattan's street canyons outside
 // Central Park), and it has no shoreline to keep to: the edge of the map is the limit.
