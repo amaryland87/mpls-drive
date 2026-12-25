@@ -11,7 +11,7 @@
 // detail, with the real shopfronts in it, has come (mpls-city.js), so a doorway can be set back into the wall.
 import { ShapeUtils, Vector2 } from './mpls-shapeutils.js';
 import { groundH, outOfStreets } from './mpls-geo.js';
-import { ringsOf, signedArea, inRing, Neighbours, wallsOf, streetsOf, shopOfHouse, hex, mul, rand } from './mpls-walls.js';
+import { ringsOf, tidy, signedArea, inRing, Neighbours, wallsOf, streetsOf, shopOfHouse, hex, mul, rand } from './mpls-walls.js';
 import { setShops, assignShops, shopLine, neon } from './mpls-shops.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -69,6 +69,40 @@ export function shopsFromHouses(data) {
   data.h = keep;
 }
 
+/**
+ * Fronts mapped a little way into the roadway (the maps' streets are as wide as their class) moved back clear of it,
+ * in the records themselves, so they're drawn, hit and mapped alike. One that a street really goes through stays put.
+ */
+export function clearFronts(data) {
+  for (const b of data.b) {
+    if (b[3] >= 30 || b[5] < 1) continue;
+    const H = b[2] / 10, raw = [];
+    for (let i = 0; i < b[6]; i++) raw.push([b[7 + i * 2], b[8 + i * 2]]);
+    if (raw.every((p, i) => { const q = raw[(i + 1) % raw.length], f = outOfStreets(p, q, H); return f.length === 1 && f[0][0] === 0 && f[0][1] === 1; })) continue;
+    const r = tidy(raw), n = r.length;                     // (a front in one piece, so it moves as one)
+    if (n < 3) continue;
+    const whole = signedArea(r), free = (p, q) => outOfStreets(p, q, H).reduce((s, [t0, t1]) => s + t1 - t0, 0);
+    const bad = r.map((p, i) => [free(p, r[(i + 1) % n]), i]).filter(([f]) => f < 0.5).sort((p, q) => p[0] - q[0]);
+    let moved = 0;
+    for (const [, i] of bad) {
+      const p = r[i], q = r[(i + 1) % n], l = Math.hypot(q[0] - p[0], q[1] - p[1]), s = Math.sign(whole);
+      if (l < 1.5) continue;
+      const nx = -(q[1] - p[1]) / l * s, nz = (q[0] - p[0]) / l * s;                // inwards
+      for (let d = 0.5; d <= 4; d += 0.5) {
+        const P0 = [p[0] + nx * d, p[1] + nz * d], Q0 = [q[0] + nx * d, q[1] + nz * d];
+        if (free(P0, Q0) < 0.97) continue;
+        const t = r.map((v, k) => (k === i ? P0 : k === (i + 1) % n ? Q0 : v)), a = signedArea(t) / whole;
+        const turned = t.some((v, k) => { const w = t[(k + 1) % n], v0 = r[k], w0 = r[(k + 1) % n]; return (w[0] - v[0]) * (w0[0] - v0[0]) + (w[1] - v[1]) * (w0[1] - v0[1]) <= 0; });
+        if (a > 0.6 && a <= 1.02 && !turned) { r[i] = P0; r[(i + 1) % n] = Q0; moved = Math.max(moved, d); }
+        break;
+      }
+    }
+    if (!moved) continue;
+    b.splice(6, 1 + raw.length * 2, n, ...r.flat());
+    b.moved = moved;
+  }
+}
+
 // Where the old warehouses stand: the North Loop, the Mill District and the Northeast riverfront
 const OLD = [[-1180, -2330, 760], [-1650, -2650, 420], [235, -1500, 420], [330, -2650, 380]];
 const oldTown = (x, z) => OLD.some(([ox, oz, r]) => Math.hypot(x - ox, z - oz) < r);
@@ -78,7 +112,7 @@ const GATE = 5;                                            // a portal's height 
 export function survey(records) {
   const near = new Neighbours(), items = [];
   for (const b of records) {
-    const it = { fac: b[0], tint: b[1], H: b[2] / 10, H0: b[3] / 10, flags: b[4], rings: ringsOf(b) };
+    const it = { fac: b[0], tint: b[1], H: b[2] / 10, H0: b[3] / 10, flags: b[4], rings: ringsOf(b), moved: b.moved || 0 };
     // Neighbours and stacked 3D parts often share a wall line. Pull each one in a few centimetres, taller ones more,
     // so no two walls ever sit in the same plane and flicker.
     let cx = 0, cz = 0, rad = 0;

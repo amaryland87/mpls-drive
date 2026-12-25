@@ -6,7 +6,7 @@
 // Units are metres: x east, z south, y up, centred on 44.966 N, 93.259 W. Heights come from the LiDAR ground grid
 // (setGround), so everything stands on the hills and the streets follow them.
 import { ShapeUtils, Vector2 } from './mpls-shapeutils.js';
-import { survey, mass, dress, skywaysIn, skyway, setBuildingPalette } from './mpls-buildings.js';
+import { survey, clearFronts, mass, dress, skywaysIn, skyway, setBuildingPalette } from './mpls-buildings.js';
 import { nearSet } from './mpls-shops.js';
 import { furniture } from './mpls-furniture.js';
 import { buildHouses } from './mpls-houses.js';
@@ -725,6 +725,7 @@ export const PIECE = 500;
  * building another module draws.
  */
 export function buildTile(x0, z0, tile, data, isStadium, sidewalkAt = null) {
+  clearFronts(data);
   const pieces = new Map();
   const pieceAt = (x, z) => {
     const n = tile / PIECE;

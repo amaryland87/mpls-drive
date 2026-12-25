@@ -61,14 +61,14 @@ export function assignShops(items) {
   for (const it of items) {
     if (!it.walls) continue;
     const xs = it.rings[0].map((p) => p[0]), zs = it.rings[0].map((p) => p[1]);
-    const x0 = Math.min(...xs) - 1, x1 = Math.max(...xs) + 1, z0 = Math.min(...zs) - 1, z1 = Math.max(...zs) + 1;
+    const x0 = Math.min(...xs) - 1 - it.moved, x1 = Math.max(...xs) + 1 + it.moved, z0 = Math.min(...zs) - 1 - it.moved, z1 = Math.max(...zs) + 1 + it.moved;
     for (let i = Math.floor(x0 / CELL); i <= Math.floor(x1 / CELL); i++) for (let j = Math.floor(z0 / CELL); j <= Math.floor(z1 / CELL); j++) {
       for (const s of SHOPS.get(i * 100003 + j) || []) {
         if (s.x < x0 || s.x > x1 || s.z < z0 || s.z > z1) continue;
         for (const w of it.walls) {
           if (w.nx * s.nx + w.nz * s.nz < 0.98 || w.len < 3.3 || w.ground) continue;
           const dx = s.x - w.a[0], dz = s.z - w.a[1], t = dx * w.ux + dz * w.uz, o = Math.abs(dx * w.nx + dz * w.nz);
-          if (o > 0.9 || t < 0.5 || t > w.len - 0.5) continue;
+          if (o > 0.9 + it.moved || t < 0.5 || t > w.len - 0.5) continue;
           if (s.on && s.off <= o) continue;                  // (two buildings share this wall line: the nearer one has it)
           if (s.on) s.on.shops = s.on.shops.filter((q) => q.shop !== s);
           s.on = w;
