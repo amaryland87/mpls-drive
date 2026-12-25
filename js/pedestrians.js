@@ -890,7 +890,9 @@ class PersonCrowd {
   constructor(maxCount, { farDistance = 34, castShadow = true } = {}) {
     this.farDistance = farDistance;
     this.lods = [1, 0].map((detail) => {
-      const pose = attributeArray(maxCount * STRIDE, 'vec4').toReadOnly();
+      // [Mpls] (setPBO: read through a texture under WebGL2, which has no storage buffers. Without it every bone there
+      // got the same garbage, and the people were giant triangles over the sky and the sun)
+      const pose = attributeArray(maxCount * STRIDE, 'vec4').setPBO(true).toReadOnly();
       const mesh = new THREE.Mesh(buildPersonGeometry(detail), createPersonMaterial(pose));
       mesh.name = detail ? 'PeopleNear' : 'PeopleFar';
       mesh.count = 1; // one (degenerate) person until the first frame, so the pipelines compile up front
@@ -921,6 +923,7 @@ class PersonCrowd {
       attr.clearUpdateRanges();
       attr.addUpdateRange(0, l.count * STRIDE * 4);
       attr.needsUpdate = true;
+      if (attr.pbo) attr.pbo.needsUpdate = true; // (that texture, which three.js would upload only once)
     }
   }
 }

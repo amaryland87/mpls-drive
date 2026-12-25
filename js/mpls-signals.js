@@ -25,7 +25,7 @@ export function createSignals(scene, network) {
       const px = ex + e.rx * (e.half + 1.0), pz = ez + e.rz * (e.half + 1.0);
       const mid = (e.lanes[0] + e.lanes[e.lanes.length - 1]) / 2;
       heads.push({
-        px, pz, py: ground.at(px, pz, Infinity), yaw: Math.atan2(e.dx, e.dz),
+        px, pz, py: ground.walk(px, pz, Infinity), yaw: Math.atan2(e.dx, e.dz),
         reach: Math.max(1.5, e.half + 1.0 - mid), avenue: e.axisIndex === 0
       });
     }

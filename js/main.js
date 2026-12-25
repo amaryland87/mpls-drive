@@ -96,7 +96,7 @@ async function initApp() {
   controllerManager.nearColliders = (x, z, r) => city.nearColliders(x, z, r);
   controllerManager.getGroundHeight = (x, z, mode = 'person') => {
     const e = controllerManager.entities?.[mode];
-    return city.surfaceY(x, z, e ? e.position.y + 0.5 : Infinity);
+    return (mode === 'helicopter' ? city.surfaceY : city.walkY)(x, z, e ? e.position.y + 0.5 : Infinity);
   };
   // Every mode starts on Nicollet Mall, downtown, the first time
   {
@@ -147,8 +147,8 @@ async function initApp() {
   const audioSystem = new CityAudioSystem({ controllerManager, trafficSystem, highwayTraffic, streetDetails });
   audioSystem.setVolume(settings.volume);
   // The places to find (mpls-places.js), and the game's marks in the street (mpls-markers.js)
-  const places = createPlaces(scene, { surfaceY: city.surfaceY, found: saved.found });
-  const markers = createMarkers(scene, { surfaceY: city.surfaceY });
+  const places = createPlaces(scene, { surfaceY: city.walkY, found: saved.found });
+  const markers = createMarkers(scene, { surfaceY: city.walkY });
   // What muffles a sound: whole buildings between it and you (audio-acoustics.js), not every wall and tree trunk
   audioSystem.acoustics.controllers = { nearColliders: (x, z, r) => city.nearBuildings(x, z, r) };
   // pagehide also covers navigation away on mobile; preserve the context across back-forward cache restores.
@@ -415,14 +415,14 @@ async function initApp() {
     DEBUG, LOW_POWER, settings, controllerManager, cameraSystem, trafficSystem, lightingSystem, audioSystem, mapSystem, city, touchControls, gamepadControls,
     CAMERA_PRESETS, TELEPORT_LOCATIONS, getLocationLabel, factOf, placesForget: () => places.known.clear(), selectMode, selectCamera, selectTime, teleportTo, placeAt, chooseQuality,
     canvas: renderer.domElement, markers,
-    surfaceY: city.surfaceY,
+    surfaceY: city.walkY,
     get quality() { return LEVELS[quality].id; },
     saveSettings: () => saveSettings(settings),
     /** The player, as the game sees them */
     player() {
       const e = controllerManager.getActiveEntity(), p = e.position, mode = controllerManager.activeMode, h = e.heading;
       return { x: p.x, y: p.y, z: p.z, heading: h, speed: e.speed || 0, mode, side: mode === 'car' ? (e.vx || 0) * Math.cos(h) - (e.vz || 0) * Math.sin(h) : 0,
-        air: mode === 'car' ? (Number.isFinite(e.airborne) ? e.airborne : e.airborne === true ? 1 : p.y - city.surfaceY(p.x, p.z, p.y + 0.5)) : 0 };
+        air: mode === 'car' ? (Number.isFinite(e.airborne) ? e.airborne : e.airborne === true ? 1 : p.y - city.walkY(p.x, p.z, p.y + 0.5)) : 0 };
     },
     traffic: () => trafficSystem.cars || [],
     /** Jobs are done in the car: brought to where you are if you're on foot, on the bike or in the air */

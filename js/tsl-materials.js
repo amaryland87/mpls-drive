@@ -158,19 +158,9 @@ const filteredPulse = Fn(([x, a, b, w]) => {
  * Models how Manhattan street canyons occlude overhead sky irradiance near the street floor (y = 0..65m),
  * while opening up in Central Park and on upper tower shafts.
  */
-const canyonSkyAONode = Fn(() => {
-  const wp = positionWorld;
-  // Open sky inside Central Park (city-config.js CENTRAL_PARK_BOUNDS, 5th Ave to Central Park West, 59th to 110th St)
-  const cp = CENTRAL_PARK_BOUNDS;
-  const inParkX = smoothstep(cp.minX - 10.0, cp.minX + 20.0, wp.x).mul(float(1.0).sub(smoothstep(cp.maxX - 20.0, cp.maxX + 10.0, wp.x)));
-  const inParkZ = smoothstep(cp.minZ - 10.0, cp.minZ + 30.0, wp.z).mul(float(1.0).sub(smoothstep(cp.maxZ - 30.0, cp.maxZ + 10.0, wp.z)));
-  const inPark = inParkX.mul(inParkZ);
-
-  const heightOpenness = smoothstep(0.0, 68.0, wp.y);
-  const streetCrevice = smoothstep(0.0, 7.5, wp.y).mul(0.22).add(0.78);
-  const canyonAO = mix(float(0.44), float(1.0), heightOpenness).mul(streetCrevice);
-  return mix(canyonAO, float(1.0), inPark);
-});
+// [Mpls] Manhattan's took its height above a flat sea for the depth of the canyon; this town rolls 60 m and is mostly
+// open to the sky, so its streets are only a little shut in
+const canyonSkyAONode = Fn(() => float(0.74));
 
 // Material caches to prevent duplicate WebGPU WGSL shader compilation across blocks & landmarks
 const _curtainWallCache = new Map();
@@ -1671,8 +1661,8 @@ function createRoadSurfaceMaterial() {
     roughness: 0.48
   });
 
-  const cAsphaltDark = color(0x2b2e33);
-  const cAsphaltLight = color(0x464a51);
+  const cAsphaltDark = color(0x474542);        // [Mpls] years of sun and salt: greyer than New York's
+  const cAsphaltLight = color(0x6c6963);
   const cManhole = color(0x4a433c);
 
   // Puddle field & wetness masks shared by every channel below (each node is generated once per fragment)
@@ -1709,11 +1699,11 @@ function createRoadSurfaceMaterial() {
       .mul(float(1.0).sub(oilyStain.mul(0.32)))
       .mul(float(1.0).sub(tarSeam));
 
-    // Circular cast-iron ConEd / NYC Sewer manhole covers scattered over the roadway (one 14 m cell in three)
+    // Circular cast-iron manhole covers scattered over the roadway (one 14 m cell in three)
     const mhCell = floor(vec2(wx, wz).div(14.0));
     const mhCentre = mhCell.add(vec2(hash2D(mhCell.add(13.7)), hash2D(mhCell.add(29.1))).mul(0.6).add(0.2)).mul(14.0);
     const mhDist = length(vec2(wx, wz).sub(mhCentre));
-    const isManhole = float(1.0).sub(smoothstep(0.52, 0.60, mhDist)).mul(step(0.66, hash2D(mhCell))).mul(detail);
+    const isManhole = float(1.0).sub(smoothstep(0.52, 0.60, mhDist)).mul(step(0.86, hash2D(mhCell))).mul(detail);
     const mhRings = sin(mhDist.mul(36.0)).mul(0.15).add(0.85);
 
     // Water filling the pores darkens the surface: damp stains & pools most, the overall wet film a little
@@ -1863,8 +1853,8 @@ function createSidewalkMaterial() {
     roughness: 0.88
   });
 
-  const cConcreteA = color(0x8e8d85);
-  const cConcreteB = color(0x73726b);
+  const cConcreteA = color(0xa19d92);
+  const cConcreteB = color(0x8b877d);
 
   // Damp patches & pools on the flags, shared by every channel below (own field; drains better than the roadway)
   const swField = noise2D(vec2(positionWorld.x.mul(0.14).add(7.4), positionWorld.z.mul(0.14).sub(13.1))).mul(0.65)
@@ -1882,13 +1872,13 @@ function createSidewalkMaterial() {
     const camDist = length(positionWorld.sub(cameraPosition));
     const detail = smoothstep(190.0, 16.0, camDist);
 
-    const panel = 1.5; // 5 ft NYC concrete sidewalk flags
-    const panelHash = hash2D(floor(vec2(wx.div(panel), wz.div(panel))));
+    const panel = 1.5; // [Mpls] 5 ft concrete flags, their joints square to the street (uv: along it and across, in flags)
+    const panelHash = hash2D(floor(uv()));
     const tone = noise2D(vec2(wx.mul(0.48), wz.mul(0.48)));
     const grit = noise2D(vec2(wx.mul(14.0), wz.mul(14.0))).sub(0.5).mul(0.08).mul(detail).mul(smoothstep(0.07, 0.02, pixelSize));
 
     // Filter-width anti-aliased 1.5m scored joints
-    const joints = max(gridLine(wx, panel, 0.042), gridLine(wz, panel, 0.042)).mul(detail);
+    const joints = max(gridLine(uv().x.mul(panel), panel, 0.03), gridLine(uv().y.mul(panel), panel, 0.03)).mul(detail);
 
     // Post-rain damp patches, pools & the overall wet film darken the flags
     const baseConcrete = mix(cConcreteB, cConcreteA, tone)
@@ -1901,7 +1891,7 @@ function createSidewalkMaterial() {
   })();
 
   mat.roughnessNode = Fn(() => {
-    const panelHash = hash2D(floor(vec2(positionWorld.x.div(1.5), positionWorld.z.div(1.5))));
+    const panelHash = hash2D(floor(uv()));
     const wetRough = mix(float(0.90).sub(panelHash.mul(0.06)), float(0.55), max(swWet.z, swWet.x.mul(0.7)));
     return mix(wetRough, float(0.2), swPuddle);
   })();
@@ -1916,7 +1906,7 @@ function createSidewalkMaterial() {
     const camDist = length(positionWorld.sub(cameraPosition));
     const detail = smoothstep(140.0, 14.0, camDist);
 
-    const joints = max(gridLine(wx, 1.5, 0.042), gridLine(wz, 1.5, 0.042));
+    const joints = max(gridLine(uv().x.mul(1.5), 1.5, 0.03), gridLine(uv().y.mul(1.5), 1.5, 0.03));
     const grain = noise2D(vec2(wx.mul(4.5), wz.mul(4.5))).sub(0.5).mul(0.003);
     const height = grain.sub(joints.mul(0.012)).mul(detail).mul(float(1.0).sub(swPuddle));
     return bumpNormal(height);
@@ -1946,7 +1936,7 @@ function createCurbMaterial() {
 
     const tone = noise2D(vec2(wx.mul(0.6), wz.mul(0.6)));
     const speckle = noise2D(vec2(wx.mul(18.0), wz.mul(18.0))).sub(0.5).mul(0.06).mul(detail);
-    const stone = mix(color(0x4c4c45), color(0x63635a), tone).add(speckle);
+    const stone = mix(color(0x7f7c73), color(0x97938a), tone).add(speckle);
 
     const joints = max(gridLine(wx, 1.5, 0.038), gridLine(wz, 1.5, 0.038)).mul(detail);
     const topFace = smoothstep(0.5, 0.85, normalWorldGeometry.y);

@@ -522,7 +522,7 @@ function createPedestrianSystem(network, { player, nearEdges, nearSignals, mayCr
   const CROSSWALK_Y = 0.012;
   // [Mpls] Minneapolis's sidewalks are draped over its hills with the streets (mpls-geo.js): its ground is the street
   function pedGround(p, x, z) {
-    return ground.at(x, z, (p.y ?? Infinity) + 1);
+    return ground.walk(x, z, (p.y ?? Infinity) + 1);
   }
 
   // Every rig's gait advances every frame; only those the camera may see (or whose shadow it may see) solve their

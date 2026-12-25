@@ -23,8 +23,8 @@ import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 // Exposure and white balance belong to the camera, independently of the physical lighting presets.
 // Keep exposure restrained for ACES; stronger bloom stays selective so midtones retain their contrast.
 const LOOKS = {
-  golden:   { exposure: 1.04, contrast: 1.12, saturation: 1.08, balance: [1.045, 1.00, 0.955], bloom: 0.24, threshold: 1.20 },
-  midday:   { exposure: 1.00, contrast: 1.10, saturation: 1.06, balance: [1.015, 1.00, 0.985], bloom: 0.18, threshold: 1.35 },
+  golden:   { exposure: 1.04, contrast: 1.12, saturation: 1.02, balance: [1.04, 1.00, 0.95], bloom: 0.24, threshold: 1.20 },
+  midday:   { exposure: 1.00, contrast: 1.10, saturation: 1.0, balance: [1.02, 1.00, 0.965], bloom: 0.18, threshold: 1.35 },
   twilight: { exposure: 1.06, contrast: 1.10, saturation: 1.08, balance: [1.025, 0.995, 1.015], bloom: 0.28, threshold: 1.05 },
   midnight: { exposure: 1.04, contrast: 1.08, saturation: 1.06, balance: [0.985, 1.00, 1.035], bloom: 0.30, threshold: 1.00 }
 };
@@ -62,7 +62,7 @@ function createPostProcessing(renderer, sceneColor, reflections) {
       const luma = dot(color, vec3(0.2126, 0.7152, 0.0722)).toVar();
 
       // Gentle cool shadow / warm highlight separation; multiply rather than lifting the black level.
-      const shadows = mix(vec3(0.965, 1.005, 1.045), vec3(1), smoothstep(0.02, 0.60, luma));
+      const shadows = mix(vec3(0.995, 1.0, 1.015), vec3(1), smoothstep(0.02, 0.60, luma));
       const highlights = mix(vec3(1), vec3(1.035, 1.005, 0.965), smoothstep(0.60, 3.0, luma));
       color.mulAssign(shadows.mul(highlights));
 

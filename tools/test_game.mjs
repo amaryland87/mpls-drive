@@ -17,9 +17,12 @@ const root = new URL('../', import.meta.url), json = (p) => (existsSync(p) ? JSO
 const { createNav, pointAt } = await import(at('js/mpls-nav.js'));
 const { createGame } = await import(at('js/mpls-game.js'));
 const { loadGame, loadSettings, saveSettings, hasGame, freshGame } = await import(at('js/mpls-save.js'));
+const { setStreets, roadOf } = await import(at('js/mpls-streets.js'));
 const { AutoQuality, LEVELS, pixelRatio } = await import(at('js/mpls-quality.js'));
 
-const nav = createNav(json(at('data/roads.json')), json(at('data/street-names.json')));
+const graph = json(at('data/roads.json'));
+setStreets(graph);
+const nav = createNav(graph, json(at('data/street-names.json')));
 const search = json(at('city/search.json'));
 const arg = process.argv.indexOf('--shops'), shops = json(arg > 0 ? process.argv[arg + 1] : at('data/shops.json'));
 
@@ -43,6 +46,9 @@ test('the places and kitchens all have a spot on a street', () => {
   assert.ok(g.ridePlaces.length >= 55, `${g.ridePlaces.length} places`);
   assert.ok(g.kitchens.length >= 24, `${g.kitchens.length} kitchens`);
   for (const p of [...g.ridePlaces, ...g.kitchens]) { assert.ok(Number.isFinite(p.x + p.z + p.heading), p.label); assert.ok(p.label, 'a name'); }
+  const runs = Array.from({ length: 40 }, () => g.offers(true).runs).flat(2).flatMap((o) => o.stops);
+  const off = [...g.ridePlaces, ...g.kitchens, ...runs].filter((p) => !roadOf(p.x, p.z));
+  assert.deepEqual(off.map((p) => p.label), [], 'every stop is in the roadway');
   console.log(`    ${g.ridePlaces.length} places to ride to, ${g.kitchens.length} kitchens`);
 });
 test('a ride: picked up, dropped off, paid and saved', async () => {

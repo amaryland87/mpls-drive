@@ -40,17 +40,16 @@ export function createGame({ app, nav, search, shops = null, save, markers, plac
     return at && { ...at, label: label || name, what, street: shortName(at.name || '') };
   };
   const ridePlaces = RIDE_PLACES.map(spot).filter(Boolean);
-  // data/shops.json (the storefronts on the buildings) adds more kitchens, if it's there and has any with a spot
+  // data/shops.json (the storefronts on the buildings) adds more kitchens if it's there, a few blocks from each other
   const kitchens = KITCHENS.map(spot).filter(Boolean);
   // ({ kinds: [...], s: [[name, kind, x10, z10, facing, width]] })
   const FOOD = { restaurant: 'an order to go', cafe: 'coffee and a sandwich', fastfood: 'a sack of lunch', bakery: 'a box from the bakery' };
   for (const [name, kind, x10, z10] of Array.isArray(shops?.s) ? shops.s : []) {
     const what = FOOD[shops.kinds?.[kind]];
     if (!what || typeof name !== 'string' || !name || name.length > 34 || !Number.isFinite(x10) || !Number.isFinite(z10)) continue;
-    if (kitchens.length > 420) break;
     if (kitchens.some((k) => k.label === name)) continue;
     const at = nav.stopNear(x10 / 10, z10 / 10, 80);
-    if (at) kitchens.push({ ...at, label: name, what, street: shortName(at.name || '') });
+    if (at && !kitchens.some((k) => dist(k, at) < 320)) kitchens.push({ ...at, label: name, what, street: shortName(at.name || '') });
   }
   const streets = search.st.filter((s) => s[1].length >= 40);
   /** A real address, `near` to `far` metres from a point */

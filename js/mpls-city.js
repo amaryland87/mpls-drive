@@ -6,14 +6,16 @@
 import * as THREE from 'three/webgpu';
 import {
   Fn, uniform, texture, uv, attribute, vertexColor, positionWorld, materialRoughness, float, vec2, vec3, mix,
-  smoothstep, step, max, min, floor, fract, dot, round, normalMap, fwidth,
+  smoothstep, step, max, min, floor, fract, dot, round, normalMap, fwidth, clamp as clampN, length, cameraPosition,
+  specularColor, specularColorBlended, specularF90,
 } from 'three/tsl';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   cityUniforms, evaluateApartmentInterior, createRoadSurfaceMaterial, createRoadPaintMaterial, createSidewalkMaterial,
   createCurbMaterial, createWaterMaterial, createPavedStreetMaterial,
 } from './tsl-materials.js';
-import { decodeGround, setGround, groundH, bridgeList, bridgeHeightAt, cityXZ, PIECE, ROAD_Y, WALK_Y, SOLID_CELL } from './mpls-geo.js';
+import { decodeGround, setGround, setHeroes, groundH, bridgeList, bridgeHeightAt, cityXZ, PIECE, ROAD_Y, WALK_Y, SOLID_CELL } from './mpls-geo.js';
+import { KERB, kerbLift } from './mpls-streets.js';
 import { createTreeField } from './mpls-trees.js';
 import { createStadium } from './mpls-stadium.js';
 import { ground as sharedGround } from './ground.js';
@@ -24,7 +26,7 @@ const SURF_N = 512;
 
 /**
  * Loads index.json and the ground, starts the worker and returns the city:
- * { bounds, index, groundH, deckAt, surfaceY, surfaceAt, nearColliders, update(camera), whenReady(x, z, r), tiles }.
+ * { bounds, index, groundH, deckAt, surfaceY, walkY, surfaceAt, nearColliders, update(camera), whenReady(x, z, r), tiles }.
  * opts: { scene, renderer, base (the city data folder), tex (the facade textures), lowPower }.
  */
 export async function createCity({ scene, renderer, base, tex, lowPower = false }) {
@@ -46,6 +48,7 @@ export async function createCity({ scene, renderer, base, tex, lowPower = false 
   }
   const ground = { x0, z0, step: index.gr.step, nx: index.gr.nx, nz: index.gr.nz, h: decodeGround(buf, index.gr) };
   setGround(ground);
+  setHeroes(index.heroY);
 
   const worker = new Worker(new URL('./mpls-worker.js', import.meta.url), { type: 'module' });
   // What it sends before the page is ready to take it (the bridges, built while the facades load) is kept for then
@@ -55,7 +58,7 @@ export async function createCity({ scene, renderer, base, tex, lowPower = false 
     type: 'init', base: new URL(base, location.href).href,
     ground: { ...ground, h: ground.h.slice() },
     palette: { walls: index.walls, houseWall: index.houseWall, houseRoof: index.houseRoof, boxWall: index.boxWall, roofs: index.roofs },
-    bridges: index.br,
+    bridges: index.br, heroY: index.heroY,
   });
 
   /* ------------------------------- Materials ------------------------------- */
@@ -162,27 +165,43 @@ export async function createCity({ scene, renderer, base, tex, lowPower = false 
     t.needsUpdate = true;
     return t;
   };
+  // Grass is blades that shade one another, not a flat sheet: at grazing angles the usual mirror of the sky turns lawns
+  // teal, so it (and the rough ground round it) keeps only a little of it.
+  const matte = (mat) => {
+    mat.setupSpecular = () => { specularColor.assign(vec3(0.02)); specularColorBlended.assign(vec3(0.02)); specularF90.assign(0.22); };
+    return mat;
+  };
+  /** Minneapolis's summer turf at xz (world metres): bluegrass, drier in patches, clover, the blades up close. */
+  const turf = Fn(([xz]) => {
+    const near = smoothstep(90, 12, length(positionWorld.sub(cameraPosition)));
+    const yard = texture(grain, xz.mul(0.0043)).r, patch = texture(grain, xz.mul(0.031)).r, tuft = texture(grain, xz.mul(0.27)).r;
+    const g = facadeColorTex.sample(xz.div(2.8)).depth(19).rgb, blades = dot(g, vec3(0.3, 0.6, 0.1)).div(0.22);
+    const dry = smoothstep(0.84, 0.97, yard.mul(0.6).add(patch.mul(0.4)));
+    const c = mix(vec3(0.058, 0.098, 0.026), vec3(0.128, 0.140, 0.052), dry.mul(0.7));
+    return c.mul(tuft.mul(1.1).add(patch.mul(0.9)).sub(0.76)).mul(mix(float(1), blades, near.mul(0.65)));
+  });
+  const lawnMat = lift(matte(new THREE.MeshStandardNodeMaterial({ roughness: 0.95, metalness: 0 })), 1);
+  lawnMat.colorNode = turf(positionWorld.xz);
   const mapBounds = new THREE.Vector4(x0, x1, z0, z1);
   function groundMaterial(bounds, detail) {
     const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.96, metalness: 0, transparent: !!bounds });
     const mapNode = texture(solidTexture('#a9d17c'));
     mat.userData.mapNode = mapNode;
     const xz = positionWorld.xz;
+    matte(mat);
     mat.colorNode = Fn(() => {
       const c = mapNode.rgb.toVar();
-      const fine = texture(grain, xz.mul(0.35)).r, broad = texture(grain, xz.mul(0.021)).r;
-      c.mulAssign(fine.mul(0.12).add(broad.mul(0.1)).add(0.74));
-      c.assign(mix(vec3(dot(c, vec3(0.333))), c, 0.92));      // NYC's grade adds the colour back
-      if (detail) {
-        const lawn = smoothstep(0.03, 0.12, c.g.sub(max(c.r, c.b)));
-        const paved = float(1).sub(lawn).mul(smoothstep(0.08, 0.02, max(c.r, max(c.g, c.b)).sub(min(c.r, min(c.g, c.b)))));
-        const grass = facadeColorTex.sample(xz.div(2.8)).depth(19).rgb.mul(1.45);
-        const asph = facadeColorTex.sample(xz.div(4.0)).depth(16).rgb.mul(vec3(1.05, 1.1, 1.18));
-        const shade = dot(c, vec3(0.3, 0.6, 0.1)).div(0.55);
-        c.assign(mix(c, grass.mul(min(shade, 1.1)), lawn.mul(0.85)));
-        c.assign(mix(c, asph, paved.mul(0.7)));
-      }
-      return c.mul(0.85);
+      const hi = max(c.r, max(c.g, c.b)), lo = min(c.r, min(c.g, c.b));
+      // What the map means by its colours: lawn, pavement, or the rest (water, sand, plazas) as they are
+      const lawn = smoothstep(0.02, 0.10, c.g.sub(max(c.r, c.b)));
+      const paved = float(1).sub(lawn).mul(smoothstep(0.16, 0.05, hi.sub(lo)));
+      const shade = clampN(dot(c, vec3(0.3, 0.6, 0.1)).div(0.48), 0.45, 1.08);       // the map's canopy shadow
+      const grass = detail ? turf(xz).mul(shade) : vec3(0.075, 0.108, 0.036).mul(shade);
+      const broad = texture(grain, xz.mul(0.021)).r;
+      const asph = detail ? facadeColorTex.sample(xz.div(4.0)).depth(16).rgb.mul(0.8) : vec3(0.13, 0.13, 0.128);
+      c.mulAssign(mix(0.62, 0.36, smoothstep(0.55, 0.85, lo)));                   // (concrete isn't white)
+      c.assign(mix(c, asph.mul(broad.mul(0.5).add(0.55)), paved.mul(0.85)));
+      return mix(c, grass, lawn);
     })();
     if (bounds) {
       // The sharp tiles fade out over the last stretch of the map, onto the wide map below.
@@ -319,8 +338,18 @@ export async function createCity({ scene, renderer, base, tex, lowPower = false 
     return h;
   }
 
+  /** surfaceY for whoever may be off the roadway: up on the kerb, the boulevard and the sidewalk, on the ground or a deck. */
+  function walkY(x, z, y = Infinity) {
+    const h = surfaceY(x, z, y);
+    const on = deckAt(x, z, y);
+    if (!on || on.h + 0.06 < h - 0.01) return h + kerbLift(x, z);
+    const walked = !on.br.hero && on.br.w0 >= 11 && ![13, 25, 29].includes(on.br.w0);
+    return walked && Math.abs(on.s) > on.br.w / 2 - 1.5 ? h + KERB : h;
+  }
+
   // The engine's modules stand their traffic and people on this (ground.js)
   sharedGround.at = surfaceY;
+  sharedGround.walk = walkY;
 
   /* ----------------------------- Street lamps -----------------------------
      The city's street lights by fixture ([Mpls] bake_tiles.py lp; elsewhere Slop New York's cobra heads): a dark metal
@@ -585,7 +614,7 @@ export async function createCity({ scene, renderer, base, tex, lowPower = false 
     if (D) {
       for (const [A, mat, cast] of [[D.city, cityMat, true], [D.road, roadMat, false], [D.concrete, concreteMat, false], [D.brick, brickMat, false],
         [D.walk, walkMat, false], [D.curb, curbMat, false],
-        [D.trail, trailMat, false], [D.paint, paintMat, false]]) {
+        [D.verge, lawnMat, false], [D.trail, trailMat, false], [D.paint, paintMat, false]]) {
         const m = meshOf(A, mat, cast);
         if (m) out.push(m);
       }
@@ -826,7 +855,7 @@ export async function createCity({ scene, renderer, base, tex, lowPower = false 
 
   return {
     MAP, index, nearBuildings, bounds: { x0, x1, z0, z1 }, bridges, tiles, ready, worker,
-    groundH, deckAt, surfaceY, surfaceAt, nearColliders, tileAt, update, whenReady,
+    groundH, deckAt, surfaceY, walkY, surfaceAt, nearColliders, tileAt, update, whenReady,
     /** Start on the tiles round (x, z) now, ahead of whenReady: the worker gets on with them while the page is busy. */
     prefetch(x, z) { stream(x, z, 6); },
     setLampLightCount(n) { lampLightCount = clamp(n, 0, LAMP_LIGHTS); },
