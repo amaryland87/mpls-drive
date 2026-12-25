@@ -3,7 +3,7 @@
 // them back as transferable typed arrays; then, piece by piece as the camera comes near, the houses, streets, lamps
 // and trees. The page (mpls-city.js) only wraps the arrays in geometries.
 import { roadOf, setStreets } from './mpls-streets.js';
-import { setGround, setHeroes, setPalette, buildTile, buildDetail, groundGrid, waterArrays, cityXZ, ROAD_KINDS, fitTrees, fitLamps, fitStreetside, bridgeList, bridgeMeshes, setDecks } from './mpls-geo.js';
+import { groundH, setGround, setHeroes, setPalette, buildTile, buildDetail, groundGrid, waterArrays, cityXZ, ROAD_KINDS, fitTrees, fitLamps, fitStreetside, bridgeList, bridgeMeshes, setDecks } from './mpls-geo.js';
 import { buildSidewalks } from './mpls-blocks.js';
 import { setCityFronts, shopsFromHouses } from './mpls-buildings.js';
 import { drawSigns, loadSignFonts } from './mpls-shops.js';
@@ -117,6 +117,29 @@ async function loadTile({ key, x0, z0, tile, small }) {
   const at = (x, z) => cell(z, z0) * SURF_N + cell(x, x0);
   fitTrees(data, x0, z0, tile, { wetAt: (x, z) => wet[at(x, z)] === 1, grassAt: (x, z) => surface[at(x, z)] === 0, sidewalkAt: await sidewalks, bridges });
   fitStreetside(data);
+  // The map has the bridges painted on the river: under a deck, with water at the same level either side, it's water
+  const was = surface.slice(), px = tile / SURF_N;
+  for (const br of bridges) {
+    const x2 = br.ax + br.ux * br.L, z2 = br.az + br.uz * br.L, r = br.w / 2 + 3;
+    if (Math.max(br.ax, x2) < x0 - r || Math.min(br.ax, x2) > x0 + tile + r || Math.max(br.az, z2) < z0 - r || Math.min(br.az, z2) > z0 + tile + r) continue;
+    const inside = (x, z) => x >= x0 && x < x0 + tile && z >= z0 && z < z0 + tile;
+    const shore = (x, z, sg, h) => {
+      for (const o of [3, 8, 16, 28, 44]) {
+        const qx = x - br.uz * (r + o) * sg, qz = z + br.ux * (r + o) * sg;
+        if (inside(qx, qz) && was[at(qx, qz)] === 2) return Math.abs(groundH(qx, qz) - h) < 0.6;
+      }
+      return false;
+    };
+    for (let t = 0; t <= br.L; t += px * 0.7) {
+      const cx = br.ax + br.ux * t, cz = br.az + br.uz * t;
+      for (let o = -r; o <= r; o += px * 0.7) {
+        const x = cx - br.uz * o, z = cz + br.ux * o;
+        if (!inside(x, z) || surface[at(x, z)] === 2) continue;
+        const h = groundH(x, z), a = shore(cx, cz, 1, h), b = shore(cx, cz, -1, h);
+        if (a && b) surface[at(x, z)] = 2;
+      }
+    }
+  }
   // A street on the ground is never under water, whatever the map's blue says (creeks in culverts, causeways)
   for (let j = 0, k = 0; j < SURF_N; j++) for (let i = 0; i < SURF_N; i++, k++) {
     if (surface[k] === 2 && roadOf(x0 + (i + 0.5) * tile / SURF_N, z0 + (j + 0.5) * tile / SURF_N, 2, -1, false)) surface[k] = 1;

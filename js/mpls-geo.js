@@ -1122,19 +1122,28 @@ export function groundGrid(x0, z0, tile) {
 /**
  * The river and the lakes on a tile: flat quads over its deep-water cells (surface: the tile's map read back, n by n,
  * 2 = deep water), a cell every `step` map pixels, runs along each row merged (no longer than 64 m, so the water
- * still steps down the river), each run level at its corners' mean height: { position, normal } or null.
+ * still steps down the river), each run level at its lowest cell's height: { position, normal } or null.
  */
 export function waterArrays(surface, n, x0, z0, tile, step = 2) {
   const cells = n / step, size = tile / cells, maxRun = Math.max(1, Math.round(64 / size));
   const wet = (i, j) => surface[(j * step + (step >> 1)) * n + i * step + (step >> 1)] === 2;
+  // A cell's level is its lowest corner's: at the shore the others are up the bank, which stands out of the water
+  const level = (i, j) => {
+    const x = x0 + i * size, z = z0 + j * size;
+    return Math.min(groundH(x, z), groundH(x + size, z), groundH(x, z + size), groundH(x + size, z + size));
+  };
   const pos = [];
   for (let j = 0; j < cells; j++) {
     for (let i = 0; i < cells;) {
       if (!wet(i, j)) { i++; continue; }
-      let e = i;
-      while (e < cells && wet(e, j) && e - i < maxRun) e++;
-      const ax = x0 + i * size, bx = x0 + e * size, az = z0 + j * size, bz = az + size;
-      const y = (groundH(ax, az) + groundH(bx, az) + groundH(ax, bz) + groundH(bx, bz)) / 4 + 0.15;
+      const first = level(i, j);
+      let e = i + 1, low = first;
+      for (; e < cells && wet(e, j) && e - i < maxRun; e++) {
+        const h = level(e, j);
+        if (Math.abs(h - first) > 0.2) break;
+        low = Math.min(low, h);
+      }
+      const ax = x0 + i * size, bx = x0 + e * size, az = z0 + j * size, bz = az + size, y = low + 0.15;
       pos.push(ax, y, az, ax, y, bz, bx, y, az, bx, y, az, ax, y, bz, bx, y, bz);
       i = e;
     }

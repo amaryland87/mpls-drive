@@ -7,7 +7,7 @@ import * as THREE from 'three/webgpu';
 import {
   Fn, uniform, texture, uv, attribute, vertexColor, positionWorld, materialRoughness, float, vec2, vec3, mix,
   smoothstep, step, max, min, floor, fract, dot, round, normalMap, fwidth, clamp as clampN, length, cameraPosition,
-  specularColor, specularColorBlended, specularF90,
+  specularColor, specularColorBlended, specularF90, normalWorldGeometry,
 } from 'three/tsl';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
@@ -212,7 +212,12 @@ export async function createCity({ scene, renderer, base, tex, lowPower = false 
       const asph = detail ? facadeColorTex.sample(xz.div(4.0)).depth(16).rgb.mul(0.8) : vec3(0.13, 0.13, 0.128);
       c.mulAssign(mix(0.62, 0.36, smoothstep(0.55, 0.85, lo)));                   // (concrete isn't white)
       c.assign(mix(c, asph.mul(broad.mul(0.5).add(0.55)), paved.mul(0.85)));
-      return mix(c, grass, lawn);
+      // The map's blue is only shown where the water isn't drawn (the shallows, the far tiles, the banks its blue runs
+      // up): dark water on the level, and wet earth and rock on a slope
+      const blue = smoothstep(0.10, 0.24, mapNode.b.sub(mapNode.r)).mul(smoothstep(0.02, 0.08, mapNode.b.sub(mapNode.g)));
+      const bank = vec3(0.105, 0.095, 0.072).mul(broad.mul(0.8).add(0.5));
+      const under = mix(vec3(0.020, 0.036, 0.034), bank, smoothstep(0.995, 0.965, normalWorldGeometry.y));
+      return mix(mix(c, grass, lawn), under, blue);
     })();
     snowed(mat, 'ground');
     if (bounds) {
