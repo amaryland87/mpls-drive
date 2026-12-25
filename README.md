@@ -35,6 +35,8 @@ The game:
   index.html holds, `css/menus.css` for the rest). It and the game load after the first frame.
 - `js/mpls-markers.js` puts the rings, gates and the route's line on the street; `js/mpls-places.js` has the landmarks
   and a sentence on each.
+- The season and the sky (`js/mpls-weather.js`) are chosen in Settings, the menu and photo mode, and saved. Rain, ice and
+  snow leave less grip, pay more and allow longer (`conditions` in `js/mpls-game.js`).
 - `js/mpls-quality.js`: the quality levels, and the automatic one that follows the frame rate. `js/mpls-save.js`: the
   settings and the saved game, in this browser's localStorage.
 
@@ -72,7 +74,16 @@ Dressed from the city's own records (`tools/fetch_city.py`, `bake_transit.py`):
   city's lights near (Xcel Energy owns those, and they aren't in its data) keep cobra heads every 70 m (100 m off the main
   streets). None stands in a street: `fitLamps` (`js/mpls-geo.js`) moves one that would past the curb.
 - Traffic signals are at the corners OpenStreetMap has them (`data/roads.json` signals).
-- Street furniture (`mpls-geo.js` furnitureGeo): the city's hydrants and Nice Ride docks, a sign at every Metro Transit
+- Shops (`js/mpls-shops.js`, `data/shops.json`): OpenStreetMap's named shops, cafes and offices, each on the wall it
+  faces the street from (`tools/bake_shops.mjs`) under a sign with its name, with its kind of window, awning and room
+  behind the glass; the street floors between them have shopfronts without names. The lettering's typefaces are in
+  `tex/fonts/` (Google Fonts, SIL Open Font License).
+- The bigger buildings (`js/mpls-buildings.js`): brick commercial blocks, walk-ups with sunrooms, North Loop warehouses,
+  five-over-ones, precast slabs and glass towers, told apart by height, footprint, age of the district and the survey's
+  wall, in the texture layers `tools/make_shop_textures.py` draws (`tex/shop*`, from ambientCG's CC0 brick, stone and
+  concrete). Downtown's skyways are OpenStreetMap's, glazed and trussed over the streets. A building that stands over a
+  roadway has a portal there, where its collision is open too (`outOfStreets`).
+- Street furniture (`js/mpls-furniture.js`): the city's hydrants and Nice Ride docks, a sign at every Metro Transit
   bus stop and a shelter where OpenStreetMap has one, the light rail's platform canopies, and OpenStreetMap's benches,
   litter bins, mailboxes, wooden utility poles and bike racks.
 - Streets are asphalt, concrete or brick as the city's pavement map has them (`createPavedStreetMaterial`), with bike

@@ -6,6 +6,7 @@
 import * as THREE from 'three/webgpu';
 import { clock, money } from './mpls-game.js';
 import { hasGame, freshGame, saveGame } from './mpls-save.js';
+import { SEASONS, SKIES } from './mpls-weather.js';
 import { isTypingInField, NYC_LANDMARKS } from './city-config.js';
 
 const $ = (id) => document.getElementById(id);
@@ -45,6 +46,7 @@ const HINTS = {
 };
 const FULL_SCALE = { person: 8.2, car: 40, cyclist: 19, helicopter: 52 }; // m/s at the end of the dial
 const TIMES = [['golden', 'Golden hour'], ['midday', 'Midday'], ['twilight', 'Twilight'], ['midnight', 'Night']];
+const skyName = (id, season) => (id === 'wet' && season === 'winter' ? 'Snow' : SKIES.find(([k]) => k === id)?.[1]);
 const TRAVEL = { downtown: 'Nicollet Mall', ids: 'IDS Center', stadium: 'U.S. Bank Stadium', stonearch: 'Mill City and the Stone Arch', stanthony: 'St. Anthony Main', uptown: 'Uptown', bdemakaska: 'Bde Maka Ska', minnehaha: 'Minnehaha Falls' };
 const CAMERAS = { chase: 'Behind the car', action: 'Low and close', pov: 'From the driver’s seat', stoneArch: 'Stone Arch Bridge', nicollet: 'Nicollet Mall', stadium: 'The stadium’s prow', foshay: 'Foshay Tower deck', loring: 'Loring Park', riverfront: 'Over the river', drone: 'Aerial tour' };
 const CONTROLS = [
@@ -192,6 +194,22 @@ export function createUI(app, game) {
     hintUntil = performance.now() + 14000;
   }
 
+  /* ------------------------------ The weather ------------------------------ */
+  const skies = () => SKIES.map(([id]) => [id, skyName(id, app.weather().season)]);
+  function setWeather(next) {
+    app.selectWeather(next);
+    settings.season = app.weather().season; settings.sky = app.weather().sky;
+    app.saveSettings();
+  }
+  /** A small mark by the money, when it's anything but a clear summer's day */
+  function weatherChanged() {
+    const { season, sky } = app.weather(), el = $('hud-weather');
+    const id = sky === 'wet' ? (season === 'winter' ? 'snow' : 'rain') : sky === 'cloudy' ? 'cloud' : season === 'winter' ? 'snow' : season === 'fall' ? 'leaf' : null;
+    const pays = game.conditions;
+    show(el, !!id);
+    if (id) { el.replaceChildren(icon(id)); el.title = `${SEASONS.find(([k]) => k === season)[1]}, ${skyName(sky, season).toLowerCase()}${pays.name ? `: jobs pay ${Math.round((pays.bonus - 1) * 100)}% more` : ''}`; }
+  }
+
   /* ------------------------------ The menu ------------------------------ */
   function openMenu() {
     open('pause', () => {
@@ -205,6 +223,8 @@ export function createUI(app, game) {
           !m && row('Garage', openGarage), row('Photo mode', startPhoto), row('Settings', openSettings), row('Controls', openControls))),
       h('div', { class: 'panel menu-card' },
         h('h3', {}, 'Time of day'), choice('time', TIMES, app.lightingSystem.activePresetId, (v) => app.selectTime(v)),
+        h('h3', {}, 'Season'), choice('season', SEASONS, app.weather().season, (v) => setWeather({ season: v })),
+        h('h3', {}, 'Weather'), choice('sky', skies(), app.weather().sky, (v) => setWeather({ sky: v })),
         h('h3', {}, 'Camera'), h('div', { class: 'chips' }, app.CAMERA_PRESETS.map((c) => btn(CAMERAS[c.id] || c.name, () => { app.selectCamera(c.id, true); redraw(`cam-${c.id}`); },
           { class: cameraSystem.activePresetId === c.id ? 'chip on' : 'chip', 'aria-pressed': String(cameraSystem.activePresetId === c.id), 'data-id': `cam-${c.id}` }))),
         h('h3', {}, 'Go straight to'), h('div', { class: 'chips' }, Object.entries(app.TELEPORT_LOCATIONS).map(([id, at]) => btn(TRAVEL[id] || id, () => { resume(); app.travel(at, false); }, { class: 'chip', disabled: !!m }))),
@@ -232,6 +252,10 @@ export function createUI(app, game) {
       line('Quality', settings.quality === 'auto' ? `Auto follows your frame rate. Now ${app.quality === 'lowest' ? 'low' : app.quality}.` : 'Lower it if driving feels choppy.',
         choice('quality', [['auto', 'Auto'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']], settings.quality, (v) => put('quality', v))),
       toggle('fps', 'Show frame rate'),
+      h('h3', {}, 'The city'),
+      line('Time of day', null, choice('time', TIMES, app.lightingSystem.activePresetId, (v) => app.selectTime(v))),
+      line('Season', null, choice('season', SEASONS, app.weather().season, (v) => setWeather({ season: v }))),
+      line('Weather', 'Rain, snow and ice are slippery, and jobs pay more.', choice('sky', skies(), app.weather().sky, (v) => setWeather({ sky: v }))),
       h('h3', {}, 'Driving'),
       line('Units', null, choice('units', [['mph', 'mph, feet'], ['kmh', 'km/h, meters']], settings.units, (v) => put('units', v))),
       toggle('routeLine', 'Route on the street', 'The blue line and arrows ahead of the car.'),
@@ -266,6 +290,7 @@ export function createUI(app, game) {
     if (all || k === 'radarTurns') mapSystem.turns = settings.radarTurns;
     if (all || k === 'fps') show($('hud-fps-box'), settings.fps);
     if (all || k === 'hints') hints();
+    if (all) weatherChanged();
   }
 
   /* ------------------------------ The phone ------------------------------ */
@@ -281,10 +306,10 @@ export function createUI(app, game) {
         [h('b', {}, l.name), h('span', {}, got ? app.factOf(l.name) : `${far(d)} away`)], got ? icon('check') : h('span', { class: 'go' }, 'Route'), { 'data-id': l.name }));
     }
     const offers = game.offers();
-    if (tab === 'rides') return offers.rides.map((o) => card('ride', () => take(o), [h('b', {}, o.to.label), h('span', {}, `${o.rider}, at ${o.from.label}`), h('span', { class: 'dim' }, `${away(o.from)} away, then ${km(o.km)}`)], [h('span', { class: 'pay' }, money(o.pay)), h('span', { class: 'dim' }, 'plus tip')], { 'data-id': o.id }));
-    if (tab === 'runs') return offers.runs.map((o) => card('delivery', () => take(o), [h('b', {}, o.from.label), h('span', {}, `${o.bag[0].toUpperCase()}${o.bag.slice(1)}`), h('span', { class: 'dim' }, `${away(o.from)} away, ${o.stops.length} stops, ${km(o.km)}`)], [h('span', { class: 'pay' }, money(o.pay)), h('span', { class: 'dim' }, 'plus tips')], { 'data-id': o.id }));
+    if (tab === 'rides') return offers.rides.map((o) => card('ride', () => take(o), [h('b', {}, o.to.label), h('span', {}, `${o.rider}, at ${o.from.label}`), h('span', { class: 'dim' }, `${away(o.from)} away, then ${km(o.km)}`)], [h('span', { class: 'pay' }, money(o.pay * game.conditions.bonus)), h('span', { class: 'dim' }, 'plus tip')], { 'data-id': o.id }));
+    if (tab === 'runs') return offers.runs.map((o) => card('delivery', () => take(o), [h('b', {}, o.from.label), h('span', {}, `${o.bag[0].toUpperCase()}${o.bag.slice(1)}`), h('span', { class: 'dim' }, `${away(o.from)} away, ${o.stops.length} stops, ${km(o.km)}`)], [h('span', { class: 'pay' }, money(o.pay * game.conditions.bonus)), h('span', { class: 'dim' }, 'plus tips')], { 'data-id': o.id }));
     return offers.circuits.map((o) => card(`race${o.locked ? ' locked' : ''}`, () => take(o), [h('b', {}, o.title), h('span', {}, o.blurb), h('span', { class: 'dim' }, o.locked ? `Opens at level ${o.level}` : o.best ? `Best ${clock(o.best, true)}, gold ${clock(o.times[0])}` : `Gold ${clock(o.times[0])}, silver ${clock(o.times[1])}, bronze ${clock(o.times[2])}`)],
-      [o.locked ? icon('lock') : h('span', { class: `medal ${o.medal || 'none'}`, 'aria-label': o.medal ? `${o.medal} medal` : 'No medal yet' }), !o.locked && h('span', { class: 'pay' }, money(o.pay))], { 'data-id': o.id, disabled: o.locked || (!!m && false) }));
+      [o.locked ? icon('lock') : h('span', { class: `medal ${o.medal || 'none'}`, 'aria-label': o.medal ? `${o.medal} medal` : 'No medal yet' }), !o.locked && h('span', { class: 'pay' }, money(o.pay * game.conditions.bonus))], { 'data-id': o.id, disabled: o.locked || (!!m && false) }));
   }
   function openPhone(which) {
     if (photo) return;
@@ -297,7 +322,8 @@ export function createUI(app, game) {
           btn(icon('close'), () => close(), { class: 'icon-btn', 'aria-label': 'Close' })),
         h('div', { class: 'xp', title: l.to ? `${(l.to - save.xp).toLocaleString('en-US')} to the next level` : 'Top level' }, h('span', { style: `transform:scaleX(${l.share})` })),
         m && h('div', { class: 'now' }, h('div', {}, h('span', { class: 'dim' }, 'On the job'), h('b', {}, v?.title || m.offer.title)), h('div', { class: 'pair' }, btn('Start again', () => { resume(); game.retry(); }, { class: 'btn btn-small btn-quiet' }), btn('Drop it', () => { game.cancel(); redraw(); }, { class: 'btn btn-small btn-quiet' }))),
-        h('div', { class: 'device-list', role: 'tabpanel', 'aria-label': 'Offers', 'data-scroll': true }, phoneList().map((c, i) => { if (!i) c.dataset.first = ''; return c; }),
+        h('div', { class: 'device-list', role: 'tabpanel', 'aria-label': 'Offers', 'data-scroll': true }, game.conditions.name && tab !== 'places' && h('p', { class: 'note wx' }, icon(game.conditions.name === 'Rain' ? 'rain' : 'snow'), `${{ Rain: 'Rain', Snow: 'Snow', Ice: 'Icy streets' }[game.conditions.name]}: jobs pay ${Math.round((game.conditions.bonus - 1) * 100)}% more.${tab === 'circuits' ? ' Medal times are for dry streets.' : ' You get longer, too.'}`),
+          phoneList().map((c, i) => { if (!i) c.dataset.first = ''; return c; }),
           (tab === 'rides' || tab === 'runs') && btn('Look for others', () => { game.offers(true); redraw('others'); }, { class: 'btn btn-quiet more', 'data-id': 'others' }),
           tab === 'places' && h('p', { class: 'note' }, `${save.found.length} of ${NYC_LANDMARKS.length} found. Drive up to one to add it.`)),
         h('div', { class: 'tabs', role: 'tablist' }, [['rides', 'Rides', 'hand'], ['runs', 'Orders', 'bag'], ['circuits', 'Circuits', 'flag'], ['places', 'Places', 'pin']].map(([id, name, ic]) =>
@@ -372,7 +398,8 @@ export function createUI(app, game) {
     photo = { el, pos: cam.position.clone(), yaw: Math.atan2(d.x, d.z), pitch: Math.asin(clamp(d.y, -1, 1)), fov: cam.fov, home: { ...app.player() }, push: 0 };
     const zoom = h('input', { type: 'range', min: 15, max: 90, step: 1, value: Math.round(photo.fov), 'aria-label': 'Zoom', oninput: (e) => { photo.fov = Number(e.target.value); } });
     const draw = () => {
-      bar.replaceChildren(choicePlain(TIMES, app.lightingSystem.activePresetId, (v) => { app.selectTime(v); draw(); }), h('label', { class: 'photo-zoom' }, 'Zoom', zoom),
+      bar.replaceChildren(h('div', { class: 'photo-scene' }, choicePlain(TIMES, app.lightingSystem.activePresetId, (v) => { app.selectTime(v); draw(); }),
+        choicePlain(SEASONS, app.weather().season, (v) => { setWeather({ season: v }); draw(); }), choicePlain(skies(), app.weather().sky, (v) => { setWeather({ sky: v }); draw(); })), h('label', { class: 'photo-zoom' }, 'Zoom', zoom),
         btn('Save picture', savePhoto, { class: 'btn', 'data-first': true }), btn('Done', endPhoto, { class: 'btn btn-quiet' }));
     };
     const choicePlain = (list, value, set) => h('div', { class: 'seg' }, list.map(([v, label]) => btn(label, () => set(v), { class: v === value ? 'on' : '', 'aria-pressed': String(v === value) })));
@@ -397,6 +424,7 @@ export function createUI(app, game) {
   function endPhoto() {
     if (!photo) return;
     photo.el.remove();
+    for (const el of document.querySelectorAll('.toast.always')) el.remove(); // how to take a picture
     photo = null;
     held.clear();
     body.classList.remove('photo-mode');
@@ -740,7 +768,7 @@ export function createUI(app, game) {
     get pace() { return pace; },
     get camera() { return photo || title || stack.some((s) => s.name === 'garage') ? camera : null; },
     get screen() { return photo ? 'photo' : top()?.name || (title ? 'title' : null); },
-    tick, draw, move, again, toggleMenu, openMenu, openPhone, openGarage, openSettings, openControls, startPhoto, endPhoto, close, resume, toast, fade, modeChanged,
+    tick, draw, move, again, toggleMenu, openMenu, openPhone, openGarage, openSettings, openControls, startPhoto, endPhoto, weatherChanged, close, resume, toast, fade, modeChanged,
     cameraChanged(preset) { if (preset.category === 'scenic' && !stack.length) toast(CAMERAS[preset.id] || preset.name, 'V for the next view', { time: 2200 }); },
     mapToggled() { refreshState(); },
     /** Once the first frame is on the screen: the title, or straight on without one (#debug) */

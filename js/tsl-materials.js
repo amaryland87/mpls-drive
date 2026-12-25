@@ -65,6 +65,7 @@ import {
   LONG_ISLAND_POLYGONS,
   streetZ
 } from './city-config.js';
+import { season } from './mpls-snow.js';
 
 // Procedural city materials: facades and interiors, vegetation, roads, water and lighting effects.
 
@@ -1281,7 +1282,9 @@ function createTreeMaterial(leafAtlas, fade = null) {
   })();
 
   // Coverage: leaf cards from the atlas; bark is opaque from outside (its back faces are dropped)
-  const whole = mix(float(frontFacing), leaf.a, isLeaf);
+  // [Mpls] In winter the leaves are down and only the twigs of the cards are left
+  const twigs = smoothstep(0.25, 0.55, leaf.b);
+  const whole = mix(float(frontFacing), leaf.a.mul(mix(float(1.0), twigs, season.uBare)), isLeaf);
   let alpha = whole;
   // [Mpls] One level of detail dissolving into the next (mpls-trees.js): with fade = { near: [d0, d1], far: [d0, d1] }
   // (either may be missing) and the tree's place in aTreePos (instanced vec3), the tree comes in between near's two
@@ -1306,7 +1309,10 @@ function createTreeMaterial(leafAtlas, fade = null) {
     const base = tint.mul(leaf.r.mul(1.4));
     const warm = smoothstep(0.62, 1.0, leaf.g).mul(0.55);
     const cool = smoothstep(0.38, 0.0, leaf.g).mul(0.45);
-    const leafCol = mix(mix(base, base.mul(vec3(1.25, 1.08, 0.5)), warm), base.mul(vec3(0.8, 0.92, 1.05)), cool);
+    const leafCol = mix(mix(base, base.mul(vec3(1.25, 1.08, 0.5)), warm), base.mul(vec3(0.8, 0.92, 1.05)), cool).toVar();
+    // [Mpls] In the fall each tree turns its own way: maples red and orange, elms and ashes gold, a few still green
+    const turned = mix(mix(color(0xd9a21c), color(0xc9691a), smoothstep(0.35, 0.45, rnd)), color(0xa52a17), smoothstep(0.68, 0.76, rnd));
+    leafCol.assign(mix(leafCol, turned.mul(leaf.r.mul(0.95)).mul(leaf.g.mul(0.35).add(0.8)), season.uFall.mul(smoothstep(0.10, 0.18, rnd))));
     const foliage = mix(leafCol, color(0x4a3b2c), leaf.b).mul(crownAO.mul(0.45).add(0.55));
 
     // Bark (uv in metres): furrowed grey-brown ridges, or the London plane's olive bark flaking to cream & tan
@@ -1330,7 +1336,7 @@ function createTreeMaterial(leafAtlas, fade = null) {
   mat.aoNode = canyonSkyAONode().mul(crownAO.mul(0.75).add(0.25));
 
   // Light through the leaves: yellow-green, strongest out on the thin shell
-  mat.translucencyNode = aData.xyz.mul(vec3(1.0, 1.2, 0.45)).mul(leaf.r.mul(1.5)).mul(crownAO.mul(0.8).add(0.2)).mul(isLeaf);
+  mat.translucencyNode = mix(aData.xyz.mul(vec3(1.0, 1.2, 0.45)), vec3(0.42, 0.19, 0.03), season.uFall).mul(leaf.r.mul(1.5)).mul(crownAO.mul(0.8).add(0.2)).mul(isLeaf);
 
   return mat;
 }

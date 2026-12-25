@@ -2,9 +2,11 @@
 // for a tile, this fetches its data and map image, builds its big buildings, collision and surface map, and sends
 // them back as transferable typed arrays; then, piece by piece as the camera comes near, the houses, streets, lamps
 // and trees. The page (mpls-city.js) only wraps the arrays in geometries.
-import { setStreets } from './mpls-streets.js';
+import { roadOf, setStreets } from './mpls-streets.js';
 import { setGround, setHeroes, setPalette, buildTile, buildDetail, groundGrid, waterArrays, cityXZ, ROAD_KINDS, fitTrees, fitLamps, fitStreetside, bridgeList, bridgeMeshes, setDecks } from './mpls-geo.js';
 import { buildSidewalks } from './mpls-blocks.js';
+import { setCityFronts, shopsFromHouses } from './mpls-buildings.js';
+import { drawSigns, loadSignFonts } from './mpls-shops.js';
 
 const tiles = new Map();       // key -> { raw: piece -> detail records, atlas }
 let base = '';
@@ -110,9 +112,14 @@ async function loadTile({ key, x0, z0, tile, small }) {
   const at = (x, z) => cell(z, z0) * SURF_N + cell(x, x0);
   fitTrees(data, x0, z0, tile, { wetAt: (x, z) => wet[at(x, z)] === 1, grassAt: (x, z) => surface[at(x, z)] === 0, sidewalkAt: await sidewalks, bridges });
   fitStreetside(data);
+  // A street on the ground is never under water, whatever the map's blue says (creeks in culverts, causeways)
+  for (let j = 0, k = 0; j < SURF_N; j++) for (let i = 0; i < SURF_N; i++, k++) {
+    if (surface[k] === 2 && roadOf(x0 + (i + 0.5) * tile / SURF_N, z0 + (j + 0.5) * tile / SURF_N, 2, -1, false)) surface[k] = 1;
+  }
+  shopsFromHouses(data);
   const built = buildTile(x0, z0, tile, data, isStadium, await sidewalks);
   const atlas = data.sn.length ? signAtlas(data.sn) : null;
-  tiles.set(key, { raw: built.raw, atlas });
+  tiles.set(key, { raw: built.raw, atlas, small });
   return {
     type: 'tile', key, image, surface, ground: groundGrid(x0, z0, tile), water: waterArrays(surface, SURF_N, x0, z0, tile), pieces: built.pieces, solids: built.solids, stadium: built.stadium,
     corners: built.corners, streetNames: built.streetNames, mapImage: mapImage(built.map, x0, z0, tile),
@@ -135,8 +142,10 @@ self.onmessage = async ({ data: msg }) => {
         const cells = bridgeMeshes(bridges);
         self.postMessage({ type: 'bridges', cells }, buffersOf(cells));
       }
-      sidewalks = fetch(new URL('../data/roads.json', base)).then((r) => r.json())
-        .then((graph) => { setStreets(graph); return buildSidewalks(graph); })
+      // [Mpls] the street graph: the sidewalks, and which way the buildings face, with the shops on them (mpls-shops.js)
+      const roads = fetch(new URL('../data/roads.json', base)).then((r) => r.json()), shops = fetch(new URL('../data/shops.json', base)).then((r) => r.json()).catch(() => null);
+      loadSignFonts(new URL('../tex/', base).href);
+      sidewalks = roads.then(async (graph) => { setStreets(graph); setCityFronts(graph, await shops); return buildSidewalks(graph); })
         .catch(() => Object.assign(() => null, { walkOf: () => null }));
       stadiumXZ = cityXZ(44.97372, -93.25748);
       return;
@@ -149,8 +158,10 @@ self.onmessage = async ({ data: msg }) => {
     if (msg.type === 'detail') {
       await sidewalks;                             // (the streets' corners)
       const t = tiles.get(msg.key), T = t?.raw.get(msg.piece);
-      const out = { type: 'detail', key: msg.key, piece: msg.piece, detail: T ? buildDetail(T, t.atlas) : null };
+      const out = { type: 'detail', key: msg.key, piece: msg.piece, detail: T ? buildDetail(T, t.atlas, t.small ? 44 : 84) : null };
       if (out.detail) fitLamps(out.detail, T, await sidewalks);   // [Mpls] none standing in a street
+      const sg = out.detail?.shopSigns;
+      if (sg) { await loadSignFonts(); sg.image = drawSigns(sg.atlas); delete sg.atlas; }
       self.postMessage(out, buffersOf(out));
       return;
     }

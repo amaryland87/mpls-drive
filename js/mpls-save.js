@@ -10,6 +10,8 @@ const write = (key, v) => { try { localStorage.setItem(key, JSON.stringify(v)); 
 
 export const SETTINGS = {
   quality: 'auto',      // auto | low | medium | high
+  season: 'summer',     // summer | fall | winter (js/mpls-weather.js)
+  sky: 'clear',         // clear | cloudy | wet: rain, or snow in winter
   volume: 0.8,          // 0..1
   units: 'mph',         // mph | kmh
   shake: 1,             // camera shake, 0..1
@@ -19,7 +21,7 @@ export const SETTINGS = {
   hints: true,          // the keys along the bottom
   fps: false            // frames per second in the corner
 };
-const CHOICES = { quality: ['auto', 'low', 'medium', 'high'], units: ['mph', 'kmh'] };
+const CHOICES = { quality: ['auto', 'low', 'medium', 'high'], units: ['mph', 'kmh'], season: ['summer', 'fall', 'winter'], sky: ['clear', 'cloudy', 'wet'] };
 
 export function loadSettings() {
   const s = { ...SETTINGS }, saved = read(SETTINGS_KEY);

@@ -8,6 +8,7 @@ import { ThirdPersonControllerManager } from './controllers.js';
 import { TouchControls } from './touch-controls.js';
 import { GamepadControls } from './gamepad-controls.js';
 import { CameraSystem, CAMERA_PRESETS } from './cameras.js';
+import { createWeather } from './mpls-weather.js';
 import { LightingSystem } from './lighting.js';
 import { MplsMapSystem } from './mpls-map.js';
 import { CityAudioSystem } from './audio-system.js';
@@ -321,8 +322,21 @@ async function initApp() {
 
   // The city streams in about 2.5 km round you, so a little more haze than NYC's hides where it ends
   const HAZE = 0.00055;
-  function selectTime(timeId) {
-    lightingSystem.applyPreset(timeId);
+  const weather = createWeather({ scene, lighting: lightingSystem, lowPower: LOW_POWER });
+  function setWeather(next) {
+    weather.set(next);
+    controllerManager.gripScale = weather.grip; // (vehicle-drive.js, vehicle-effects.js)
+    controllerManager.road = weather.season === 'winter' ? 'snow' : weather.sky === 'wet' ? 'wet' : 'dry';
+  }
+  /** The weather: { season, sky } (mpls-weather.js), either of them */
+  function selectWeather(next) {
+    setWeather(next);
+    selectTime(lightingSystem.activePresetId, true);
+    ui?.weatherChanged();
+  }
+  function selectTime(timeId, force = false) {
+    lightingSystem.applyPreset(timeId, force);
+    weather.relight(timeId);
     lightingSystem.uFogDensity.value = Math.max(lightingSystem.uFogDensity.value, HAZE);
     scene.fog.density = lightingSystem.uFogDensity.value;
     colorGrade.applyPreset(lightingSystem.activePresetId);
@@ -409,13 +423,15 @@ async function initApp() {
   // Start behind the restored player, or the car downtown on a first visit.
   selectMode(controllerManager.activeMode);
   selectCamera('chase', true);
-  selectTime('golden');
+  setWeather(settings); // the season and sky from last time, lit once with the time of day
+  selectTime('golden', weather.season !== 'summer' || weather.sky !== 'clear');
   markInit('ui');
 
   // What the game and its screens can do to the city
   const app = {
     DEBUG, LOW_POWER, settings, controllerManager, cameraSystem, trafficSystem, lightingSystem, audioSystem, mapSystem, city, touchControls, gamepadControls,
-    CAMERA_PRESETS, TELEPORT_LOCATIONS, getLocationLabel, factOf, placesForget: () => places.known.clear(), selectMode, selectCamera, selectTime, teleportTo, placeAt, chooseQuality,
+    CAMERA_PRESETS, TELEPORT_LOCATIONS, getLocationLabel, factOf, placesForget: () => places.known.clear(), selectMode, selectCamera, selectTime, selectWeather, teleportTo, placeAt, chooseQuality,
+    weather: () => weather,
     canvas: renderer.domElement, markers,
     surfaceY: city.walkY,
     get quality() { return LEVELS[quality].id; },
@@ -562,7 +578,7 @@ async function initApp() {
 
   // Test hook (#debug): the city, the controllers and the camera, for scripted checks
   if (DEBUG) {
-    window.__mpls = { THREE, scene, renderer, city, controllerManager, cameraSystem, trafficSystem, transit, audioSystem, mapSystem, lightingSystem, selectMode, selectTime, teleportTo };
+    window.__mpls = { THREE, scene, renderer, city, controllerManager, cameraSystem, trafficSystem, transit, audioSystem, mapSystem, lightingSystem, weather, selectMode, selectTime, selectWeather, teleportTo };
   }
 
   // [Mpls] Walking, cycling and driving stop at the river's (or a lake's) edge, unless on a bridge: back to the last
@@ -635,6 +651,7 @@ async function initApp() {
     streetDetails.update(elapsed);
     transit.update(elapsed, lightingSystem.activePresetId);
     lightingSystem.update(cameraSystem.currentPos);
+    weather.update(cameraSystem.camera);
     mapSystem.update();
     audioSystem.update(dt, elapsed, cameraSystem.camera, lightingSystem.activePresetId === 'midnight');
 

@@ -22,7 +22,8 @@ const WHEELS = new Set(['car', 'cyclist']);
 const STOP_SPEED = 2.6; // slow enough for someone to get in (m/s)
 
 /**
- * app: { player(), surfaceY, traffic(), vehicles(), setVehicle(id, colour), travel({x, z, heading}) -> Promise, drive() }
+ * app: { player(), surfaceY, traffic(), vehicles(), setVehicle(id, colour), travel({x, z, heading}) -> Promise, drive(),
+ *   weather() -> { season, sky, grip } }
  * nav: js/mpls-nav.js; search: city/search.json; shops: data/shops.json or null; save: js/mpls-save.js loadGame()
  */
 export function createGame({ app, nav, search, shops = null, save, markers, places, sound = () => {}, random = Math.random }) {
@@ -222,6 +223,7 @@ export function createGame({ app, nav, search, shops = null, save, markers, plac
       const m = mission;
       m.placing = Promise.resolve(app.travel(c.start)).then(() => { if (mission === m) m.placed = true; });
     } else return false;
+    mission.wx = conditions();
     offers = null;
     sound('start');
     emit('start', { mission });
@@ -267,6 +269,15 @@ export function createGame({ app, nav, search, shops = null, save, markers, plac
   let sayT = -1e9;
   function say(text, who) { if (text) { sayT = clockT; emit('say', { text, who }); } }
 
+  /* The weather: slippery streets pay more, and everyone allows you longer. A job keeps the pay it was taken at. */
+  function conditions() {
+    const w = app.weather?.(), winter = w?.season === 'winter', wet = w?.sky === 'wet';
+    const [name, bonus] = winter ? (wet ? ['Snow', 1.4] : ['Ice', 1.2]) : wet ? ['Rain', 1.2] : [null, 1];
+    return { name, bonus, ease: 1 + (1 - (w?.grip ?? 1)) * 0.6 };
+  }
+  /** What a job comes to with the weather's pay on it, and the line about it for the results */
+  const weathered = (m, cash, rows) => { const extra = Math.round(cash * (m.wx.bonus - 1)); if (extra) rows.push([`${m.wx.name} pay`, `+${money(extra)}`]); return Math.round(cash) + extra; };
+
   /* Rides */
   const mult = () => 1 + Math.min(10, streak) * 0.1;
   function rideStep(m, p, dt) {
@@ -274,7 +285,7 @@ export function createGame({ app, nav, search, shops = null, save, markers, plac
     if (m.phase === 'pickup') {
       if (!arrived(m, p, dt, 1.1)) return;
       m.phase = 'ride';
-      m.total = m.time = Math.round(secondsFor(o.from, o.to, 0.95));
+      m.total = m.time = Math.round(secondsFor(o.from, o.to, 0.95) * conditions().ease);
       m.far = dist(o.from, o.to);
       sound('step');
       setStop(goalAt(o.to, o.to.label, 'ride', { color: COLORS.goal }));
@@ -300,11 +311,11 @@ export function createGame({ app, nav, search, shops = null, save, markers, plac
     streak++;
     save.stats.rides++;
     save.stats.bestStreak = Math.max(save.stats.bestStreak, streak);
-    const k = mult(), cash = Math.round((fare + tip) * k), xp = Math.round(o.xp * (late ? 0.6 : 1) * (0.7 + 0.5 * m.comfort));
+    const k = mult(), rows = [['Fare', money(fare)], ['Tip', late ? 'None, you were late' : money(tip)], ['Smooth driving', `${Math.round(m.comfort * 100)}%`], [`${streak} in a row`, `×${k.toFixed(1)}`]];
+    const cash = weathered(m, (fare + tip) * k, rows), xp = Math.round(o.xp * (late ? 0.6 : 1) * (0.7 + 0.5 * m.comfort));
     say(line(m.comfort > 0.45 ? 'thanks' : 'thanksRough'), o.rider);
     earn(cash, xp, 'ride');
-    finish({ ok: true, title: 'Ride complete', note: `${o.rider} to ${o.to.label}`, cash, xp, stars: late ? 3 : clamp(Math.round(2 + m.comfort * 3), 1, 5),
-      rows: [['Fare', money(fare)], ['Tip', late ? 'None, you were late' : money(tip)], ['Smooth driving', `${Math.round(m.comfort * 100)}%`], [`${streak} in a row`, `×${k.toFixed(1)}`]] });
+    finish({ ok: true, title: 'Ride complete', note: `${o.rider} to ${o.to.label}`, cash, xp, stars: late ? 3 : clamp(Math.round(2 + m.comfort * 3), 1, 5), rows });
   }
   function speak(m, key, gap, once = null) {
     if (once) { if (m.spoke[once]) return; m.spoke[once] = 1; }
@@ -327,7 +338,7 @@ export function createGame({ app, nav, search, shops = null, save, markers, plac
       if (!arrived(m, p, dt, 1.1)) return;
       m.phase = 'run';
       let t = 0; [o.from, ...o.stops].reduce((a, b) => { t += secondsFor(a, b, 0.85); return b; });
-      m.total = m.time = Math.round(t);
+      m.total = m.time = Math.round(t * conditions().ease);
       return drop(m);
     }
     m.time -= dt;
@@ -341,11 +352,12 @@ export function createGame({ app, nav, search, shops = null, save, markers, plac
     say(line('drop'), o.stops[m.n - 1].label);
     emit('stop', { mission: m });
     if (m.n < o.stops.length) return drop(m);
-    const late = m.time < 0, bonus = late ? 0 : o.pay * 0.5 * clamp(m.time / m.total * 1.8, 0, 1), cash = Math.round(o.pay * (late ? 0.7 : 1) + m.tips + bonus);
+    const late = m.time < 0, bonus = late ? 0 : o.pay * 0.5 * clamp(m.time / m.total * 1.8, 0, 1);
+    const rows = [['Run', money(o.pay * (late ? 0.7 : 1))], ['Tips', money(m.tips)], ['Early', late ? 'No, late' : money(bonus)], ['Still hot', `${Math.round(m.heat * 100)}%`]];
+    const cash = weathered(m, o.pay * (late ? 0.7 : 1) + m.tips + bonus, rows);
     save.stats.deliveries++;
     earn(cash, o.xp, 'delivery');
-    finish({ ok: true, title: 'Run complete', note: `${o.stops.length} stops for ${o.from.label}`, cash, xp: o.xp, stars: clamp(Math.round(1 + m.heat * 2.6 + (late ? 0 : 1.6)), 1, 5),
-      rows: [['Run', money(o.pay * (late ? 0.7 : 1))], ['Tips', money(m.tips)], ['Early', late ? 'No, late' : money(bonus)], ['Still hot', `${Math.round(m.heat * 100)}%`]] });
+    finish({ ok: true, title: 'Run complete', note: `${o.stops.length} stops for ${o.from.label}`, cash, xp: o.xp, stars: clamp(Math.round(1 + m.heat * 2.6 + (late ? 0 : 1.6)), 1, 5), rows });
   }
   function drop(m) {
     const s = m.offer.stops[m.n];
@@ -387,12 +399,13 @@ export function createGame({ app, nav, search, shops = null, save, markers, plac
     const c = m.c, t = m.t, before = save.best[c.id] ?? null, medal = medalOf(c, t), had = medalOf(c, before);
     const rank = { gold: 3, silver: 2, bronze: 1 }, up = (rank[medal] || 0) > (rank[had] || 0);
     // Full pay for a better medal than you had; a third for running it again
-    const share = medal ? [0, 0.4, 0.65, 1][rank[medal]] : 0.12, cash = Math.round(c.pay * share * (up || !before ? 1 : 0.35)), xp = Math.round(cash * 0.9 + 40);
+    const share = medal ? [0, 0.4, 0.65, 1][rank[medal]] : 0.12, rows = [];
+    const cash = weathered(m, c.pay * share * (up || !before ? 1 : 0.35), rows), xp = Math.round(cash * 0.9 + 40);
     if (before === null || t < before) save.best[c.id] = Math.round(t * 10) / 10;
     save.stats.races++;
     earn(cash, xp, 'race');
     finish({ ok: true, title: medal ? `${medal[0].toUpperCase()}${medal.slice(1)} on ${c.name}` : `${c.name} finished`, note: before === null ? 'Your first time round.' : t < before ? `${(before - t).toFixed(1)} s off your best.` : `Your best is still ${clock(before, true)}.`,
-      medal: medal || 'none', cash, xp, rows: [['Your time', clock(t, true)], ['Best', clock(save.best[c.id], true)], ['Gold', clock(c.times[0])], ['Silver', clock(c.times[1])], ['Bronze', clock(c.times[2])]] });
+      medal: medal || 'none', cash, xp, rows: [['Your time', clock(t, true)], ['Best', clock(save.best[c.id], true)], ['Gold', clock(c.times[0])], ['Silver', clock(c.times[1])], ['Bronze', clock(c.times[2])], ...rows] });
   }
 
   /* ------------------------------ Skills ------------------------------ */
@@ -560,11 +573,11 @@ export function createGame({ app, nav, search, shops = null, save, markers, plac
     if (m.type === 'ride') {
       const o = m.offer, riding = m.phase === 'ride';
       view.panel = { kind: 'ride', tag: riding ? 'Ride' : 'Pick up', title: riding ? o.to.label : `${o.rider} at ${o.from.label}`, sub: stopHint || (riding ? o.to.street && `on ${o.to.street}` : o.from.street && `on ${o.from.street}`) || '',
-        time: riding ? m.time : null, low: riding && m.time < 15, late: riding && m.time < 0, bars: riding ? [['Comfort', m.comfort]] : [], foot: `${money(o.pay)} fare${streak ? `, ×${mult().toFixed(1)} for ${streak} in a row` : ''}` };
+        time: riding ? m.time : null, low: riding && m.time < 15, late: riding && m.time < 0, bars: riding ? [['Comfort', m.comfort]] : [], foot: `${money(o.pay * m.wx.bonus)} fare${streak ? `, ×${mult().toFixed(1)} for ${streak} in a row` : ''}` };
     } else if (m.type === 'delivery') {
       const o = m.offer, run = m.phase === 'run', s = o.stops[m.n];
       view.panel = { kind: 'delivery', tag: run ? `Stop ${m.n + 1} of ${o.stops.length}` : 'Collect', title: run ? s.label : o.from.label, sub: stopHint || (run ? `with ${o.bag}` : `${o.bag}, on ${o.from.street}`),
-        time: run ? m.time : null, low: run && m.time < 15, late: run && m.time < 0, bars: run ? [['Hot', m.heat]] : [], steps: [m.n, o.stops.length], foot: `${money(o.pay)} and tips` };
+        time: run ? m.time : null, low: run && m.time < 15, late: run && m.time < 0, bars: run ? [['Hot', m.heat]] : [], steps: [m.n, o.stops.length], foot: `${money(o.pay * m.wx.bonus)} and tips` };
     } else {
       const c = m.c, best = save.best[c.id];
       view.panel = { kind: 'race', tag: `Gate ${Math.min(m.gate + 1, c.gates.length)} of ${c.gates.length}`, title: c.name, sub: m.lost ? 'Off the course. Follow the line back.' : m.delta === undefined ? (best ? `Your best is ${clock(best, true)}` : `Gold is ${clock(c.times[0])}`) : `${m.delta > 0 ? '+' : '−'}${Math.abs(m.delta).toFixed(1)} s on gold`,
@@ -618,7 +631,7 @@ export function createGame({ app, nav, search, shops = null, save, markers, plac
   return {
     view, save, on(fn) { listeners.add(fn); return () => listeners.delete(fn); },
     update, offers: getOffers, start, cancel, retry, next, interact, hit, buyCar, useCar, carState, onboard, skipOnboard,
-    circuits, layout, kitchens, ridePlaces,
+    get conditions() { return conditions(); }, circuits, layout, kitchens, ridePlaces,
     setWaypoint(w) { waypoint = w && { x: w.x, z: w.z, label: w.name || w.label || 'Your pin', kind: 'pin', color: COLORS.goal }; if (!mission) goTo(waypoint); },
     get waypoint() { return waypoint; },
     get mission() { return mission; }, get route() { return route; }, get along() { return at; }, get streak() { return streak; },

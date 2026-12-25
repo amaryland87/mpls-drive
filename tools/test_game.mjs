@@ -72,6 +72,23 @@ test('a ride: picked up, dropped off, paid and saved', async () => {
   const back = loadGame();
   assert.equal(back.money, save.money); assert.equal(back.xp, save.xp); assert.equal(back.stats.rides, 1);
 });
+test('rain, ice and snow pay more and allow longer', async () => {
+  const pays = {}, times = {}, o = fresh().g.offers().rides[0];
+  for (const [name, wx] of [['dry', { season: 'summer', sky: 'clear', grip: 1 }], ['Rain', { season: 'fall', sky: 'wet', grip: 0.82 }], ['Ice', { season: 'winter', sky: 'clear', grip: 0.74 }], ['Snow', { season: 'winter', sky: 'wet', grip: 0.6 }]]) {
+    app.weather = () => wx;
+    const { g, last } = fresh();
+    g.start(o); put(o.from); await run(g, 3);
+    assert.equal(g.mission.phase, 'ride');
+    times[name] = g.mission.total; put(o.to); await run(g, 3);
+    const e = last('result');
+    assert.ok(e.ok); pays[name] = e.cash / o.pay;
+    assert.equal(e.rows.some(([k]) => k === `${name} pay`), name !== 'dry');
+  }
+  delete app.weather;
+  assert.ok(pays.Snow > pays.Ice && pays.Ice > pays.dry && pays.Rain > pays.dry, JSON.stringify(pays));
+  assert.ok(times.Snow > times.Rain && times.Rain > times.dry, JSON.stringify(times));
+});
+
 test('a second ride pays the streak, dropping one ends it', async () => {
   const { g, last } = fresh();
   for (let i = 0; i < 2; i++) { const o = g.offers(true).rides[0]; g.start(o); put(o.from); await run(g, 2); put(o.to); await run(g, 1.5); }
