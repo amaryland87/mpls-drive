@@ -20,7 +20,23 @@ OpenStreetMap extract comes from Geofabrik, or OpenStreetMap France's US Midwest
   with Minneapolis behind them.
 - `js/mpls-traffic.js`: Slop New York's traffic on `data/roads.json`, the street graph baked by
   `tools/bake_roads.mjs`.
-- `js/mpls-map.js`: the radar and full map, with NYC's controls and look.
+- `js/mpls-map.js`: the radar and the full map: water, parks and land read from the overview, the street graph and its
+  names over them, the route and the jobs.
+
+The game:
+
+- `js/mpls-game.js` is the rules and the state: rides, delivery runs, street circuits, driving skills, money, levels and
+  cars. It draws nothing, so `node tools/test_game.mjs` plays one of every kind of job on the real streets, and every
+  circuit. Who wants to go where, the circuits, their medal times and the levels are in `js/mpls-missions.js`.
+- `js/mpls-nav.js` finds the way on `data/roads.json` (A*, one-way aware) with turn-by-turn steps. The street names come
+  from `data/street-names.json`, which goes by the links' order: run `node tools/bake_names.mjs` after every
+  `tools/bake_roads.mjs`, or the routes go nameless.
+- `js/mpls-ui.js` is the title, the menus, the phone, the garage, photo mode and the HUD (`css/style.css` for what
+  index.html holds, `css/menus.css` for the rest). It and the game load after the first frame.
+- `js/mpls-markers.js` puts the rings, gates and the route's line on the street; `js/mpls-places.js` has the landmarks
+  and a sentence on each.
+- `js/mpls-quality.js`: the quality levels, and the automatic one that follows the frame rate. `js/mpls-save.js`: the
+  settings and the saved game, in this browser's localStorage.
 
 Also Minneapolis's own: `js/mpls-blocks.js` (city blocks from the street graph, for the pedestrians),
 `js/mpls-signals.js` (signal heads at the signalled corners), `js/mpls-places.js` (the places to find), and water on
@@ -91,7 +107,8 @@ rather than bouncing back off it as off a wall (`js/controllers.js`).
 Loading: three.js and the city's index, ground and street graph are preloaded from index.html, and the tiles round
 where you start are fetched and built in the worker while the page works out the traffic's lanes.
 
-The count of people who've played (top left, `js/play-count.js`) is kept by [Abacus](https://abacus.jasoncameron.dev),
+The count of people who've played (on the title screen, `js/play-count.js`) is kept by [Abacus](https://abacus.jasoncameron.dev),
 once per browser.
 
-Add `#debug` to the URL for a test hook (`window.__mpls`).
+Add `#debug` to the URL for a test hook (`window.__mpls`, with the game as `.game`) and to skip the title;
+`?title#debug` keeps the title.

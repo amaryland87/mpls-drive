@@ -233,7 +233,7 @@ export function createUI(app, game) {
         choice('quality', [['auto', 'Auto'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']], settings.quality, (v) => put('quality', v))),
       toggle('fps', 'Show frame rate'),
       h('h3', {}, 'Driving'),
-      line('Units', null, choice('units', [['mph', 'mph, feet'], ['kmh', 'km/h, metres']], settings.units, (v) => put('units', v))),
+      line('Units', null, choice('units', [['mph', 'mph, feet'], ['kmh', 'km/h, meters']], settings.units, (v) => put('units', v))),
       toggle('routeLine', 'Route on the street', 'The blue line and arrows ahead of the car.'),
       toggle('radarTurns', 'Radar turns with you', 'Off keeps north at the top.'),
       toggle('hints', 'Show the keys', 'Along the bottom, when you set off.'),
@@ -317,8 +317,10 @@ export function createUI(app, game) {
     spin = 0;
     const look = () => { const v = list[shown]; if (v.id !== 'stock') app.setVehicle(v.id, tint); };
     const swatch = (c) => (typeof c === 'number' ? `#${c.toString(16).padStart(6, '0')}` : typeof c === 'string' ? c : c?.hex || c?.color || c?.value || '#888');
-    // A spec as a share of the best in the garage
-    const share = (v, k) => { const all = list.map((q) => Number(q[k])).filter(Number.isFinite), hi = Math.max(...all), lo = Math.min(...all), n = Number(v[k]); return Number.isFinite(n) ? 0.3 + 0.7 * (hi > lo ? (n - lo) / (hi - lo) : 1) : null; };
+    // Each spec's number, and it as a share of the best in the garage (quicker to 60 is a longer bar)
+    const share = (v, k) => { const all = list.map((q) => Number(q[k])).filter(Number.isFinite), hi = Math.max(...all), lo = Math.min(...all), n = Number(v[k]); return Number.isFinite(n) ? 0.12 + 0.88 * (hi > lo ? (k === 'accel' ? hi - n : n - lo) / (hi - lo) : 1) : null; };
+    const SPECS = [['Top speed', 'top', (n) => (metric() ? `${Math.round(n * 1.609)} km/h` : `${n} mph`)], [metric() ? '0 to 100' : '0 to 60', 'accel', (n) => `${n.toFixed(1)} s`], ['Grip', 'grip', (n) => `${n.toFixed(2)} g`],
+      ['Weight', 'mass', (n) => (metric() ? `${n.toLocaleString('en-US')} kg` : `${(Math.round(n * 2.2046 / 50) * 50).toLocaleString('en-US')} lb`)]];
     open('garage', () => {
       const v = list[shown], s = game.carState(v), using = v.id === 'stock' || (save.car ? save.car === v.id : now === v.id || shown === 0);
       const price = s.price ? money(s.price) : 'Free';
@@ -327,9 +329,9 @@ export function createUI(app, game) {
         h('div', { class: 'panel garage-card' },
           h('div', { class: 'garage-top' }, h('div', { class: 'big' }, money(save.money)), btn(icon('close'), () => close(), { class: 'icon-btn', 'aria-label': 'Close' })),
           v.blurb && h('p', {}, v.blurb),
-          h('div', { class: 'specs' }, [['Top speed', 'top'], ['Pull', 'accel'], ['Grip', 'grip'], ['Weight', 'mass']].map(([name, k]) => { const f = share(v, k); return f !== null && h('div', { class: 'spec' }, h('span', {}, name), h('span', { class: 'meter' }, h('span', { style: `transform:scaleX(${f.toFixed(3)})` }))); })),
-          v.colors?.length > 1 && h('div', { class: 'swatches', role: 'radiogroup', 'aria-label': 'Colour' }, v.colors.map((c, i) => btn('', () => { tint = i; look(); if (s.owned && using) game.useCar(v.id, i); redraw(`col-${i}`); },
-            { class: i === tint ? 'swatch on' : 'swatch', role: 'radio', 'aria-checked': String(i === tint), 'aria-label': c?.name || `Colour ${i + 1}`, style: `--c:${swatch(c)}`, 'data-id': `col-${i}` }))),
+          h('div', { class: 'specs' }, SPECS.map(([name, k, put]) => { const f = share(v, k); return f !== null && h('div', { class: 'spec' }, h('span', {}, name), h('span', { class: 'meter' }, h('span', { style: `transform:scaleX(${f.toFixed(3)})` })), h('b', {}, put(Number(v[k])))); })),
+          v.colors?.length > 1 && h('div', { class: 'swatches', role: 'radiogroup', 'aria-label': 'Color' }, v.colors.map((c, i) => btn('', () => { tint = i; look(); if (s.owned && using) game.useCar(v.id, i); redraw(`col-${i}`); },
+            { class: i === tint ? 'swatch on' : 'swatch', role: 'radio', 'aria-checked': String(i === tint), 'aria-label': v.colorNames?.[i] || `Color ${i + 1}`, title: v.colorNames?.[i], style: `--c:${swatch(c)}`, 'data-id': `col-${i}` }))),
           using ? h('div', { class: 'garage-state' }, icon('check'), 'You’re driving this one')
             : s.owned ? btn('Drive this one', () => { game.useCar(v.id, tint); close(); }, { class: 'btn wide', 'data-id': 'use', 'data-first': true })
               : btn(s.can ? `Buy it for ${price}` : s.why, () => { if (game.buyCar(v.id)) { game.useCar(v.id, tint); redraw('use'); } }, { class: `btn wide${s.can ? '' : ' btn-quiet'}`, disabled: !s.can, 'data-id': 'buy', 'data-first': s.can }),
@@ -436,7 +438,7 @@ export function createUI(app, game) {
       eye.copy(P.pos); aim.set(P.pos.x + sy * cp, P.pos.y + sp, P.pos.z + cy * cp);
       c.fov = P.fov;
     } else if (title || stack.some((s) => s.name === 'garage')) {
-      const e = controllerManager.getActiveEntity(), p = e.position, garage = stack.some((s) => s.name === 'garage'), size = e.type === 'helicopter' ? 2.2 : e.type === 'car' ? 1 : 0.62;
+      const e = controllerManager.getActiveEntity(), p = e.position, garage = stack.some((s) => s.name === 'garage'), size = e.type === 'helicopter' ? 2.2 : e.type === 'car' ? clamp((vehicle()?.chase?.[0] || 6.7) / 6.7, 0.9, 2.2) : 0.62;
       shotT += dt;
       // Low over the street off the front corner, drifting; the garage walks right round the car
       const still = reduced.matches, a = garage ? e.heading + 0.6 + (spin += still ? 0 : dt * 0.22) : e.heading + 0.52 + (still ? 0 : Math.sin(shotT * 0.09) * 0.28);
@@ -483,7 +485,7 @@ export function createUI(app, game) {
     } else if (e.type === 'level') later.push(() => toast(`Level ${e.level}: ${e.title}`, e.cars.length ? `${e.cars.map((c) => c.name).join(' and ')} ${e.cars.length > 1 ? 'are' : 'is'} in the garage for you.` : null, { time: 5200 }));
     else if (e.type === 'found') toast(e.name, `${e.fact ? `${e.fact} ` : ''}${e.n} of ${e.of} places found.`, { cls: 'place', time: 7500 });
     else if (e.type === 'arrived') toast(`You’re at ${e.label}`);
-    else if (e.type === 'cancel') { show(count, false); toast('Job dropped', 'No harm done. There are more on the phone.'); }
+    else if (e.type === 'cancel') { show(count, false); say.classList.remove('show'); toast('Job dropped', 'No harm done. There are more on the phone.'); }
     else if (e.type === 'combo-lost') toast('Combo lost');
     else if (e.type === 'start') show(count, false);
   });
@@ -515,8 +517,8 @@ export function createUI(app, game) {
   }
   const vehicle = () => { const v = controllerManager.getVehicle?.(); return v && typeof v === 'object' ? v : app.vehicles().find((q) => q.id === (v ?? save.car)) || null; };
   function fullScale() {
-    const top = mode === 'car' ? Number(vehicle()?.top) : NaN;
-    return Number.isFinite(top) && top > 12 && top < 110 ? top * 1.12 : FULL_SCALE[mode] || 40;
+    const top = mode === 'car' ? Number(vehicle()?.top) : NaN; // mph (js/mpls-vehicles.js)
+    return top > 20 ? top * 1.08 / 2.23694 : FULL_SCALE[mode] || 40;
   }
   function hints() {
     el['hud-controls-hint'].replaceChildren(...(settings.hints ? HINTS[mode] || [] : []).map(([keys, what]) => h('span', { class: 'hint' }, keys.map((k) => h('kbd', {}, k)), h('span', { class: 'hint-label' }, what))));
@@ -725,7 +727,10 @@ export function createUI(app, game) {
   $('btn-phone').addEventListener('click', () => openPhone());
   $('btn-open-map').addEventListener('click', () => mapSystem.toggleFullMap(true));
   $('btn-menu').addEventListener('click', openMenu);
-  controllerManager.onVehicleChange?.(() => { ticks(); if (!stack.length) modeChanged(mode); });
+  if ('onVehicleChange' in controllerManager) {
+    const others = controllerManager.onVehicleChange;
+    controllerManager.onVehicleChange = (...a) => { others?.(...a); ticks(); if (!stack.length) modeChanged(mode); };
+  }
 
   apply();
   hints(); ticks();

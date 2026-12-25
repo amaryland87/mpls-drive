@@ -2,7 +2,7 @@
 // a street circuit, and the route as a line of chevrons on the asphalt ahead of you. A handful of small meshes, made
 // once and moved about; all of them unlit, see-through and off the shadow maps, so they cost next to nothing.
 import * as THREE from 'three/webgpu';
-import { attribute, uniform, uv, vec3, float, fract, smoothstep, abs, max } from 'three/tsl';
+import { attribute, uniform, uv, vec3, float, fract, smoothstep, abs, max, positionView } from 'three/tsl';
 import { pointAt } from './mpls-nav.js';
 
 const RING = 48;               // points round a ring, each set down on the street
@@ -13,7 +13,7 @@ export function createMarkers(scene, { surfaceY }) {
   const group = new THREE.Group();
   group.name = 'MplsMarkers';
   scene.add(group);
-  const time = uniform(0);
+  const time = uniform(0), glow = uniform(1); // glow: less of it after dark, when the picture is exposed for the night
   const flat = { transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false };
 
   // Two materials do for every ring and column: the colour is each mesh's own vertex attribute
@@ -22,18 +22,19 @@ export function createMarkers(scene, { surfaceY }) {
   {
     const v = uv().y; // 0 at the inner edge, 1 at the outer
     const edge = smoothstep(0.62, 0.86, v).mul(float(1).sub(smoothstep(0.93, 1.0, v)));
-    const pulse = fract(time.mul(0.55).negate().add(v)).pow(3).mul(0.35).mul(v);
-    ringMat.colorNode = tint.mul(1.35);
-    ringMat.opacityNode = edge.mul(0.95).add(pulse).add(0.06);
+    const pulse = fract(time.mul(0.55).negate().add(v)).pow(3).mul(0.22).mul(v);
+    ringMat.colorNode = tint.mul(1.35).mul(glow);
+    ringMat.opacityNode = edge.mul(0.9).add(pulse).add(0.04);
   }
   const columnMat = new THREE.MeshBasicNodeMaterial(flat);
   {
     const up = uv().y;
-    columnMat.colorNode = tint.mul(1.2);
-    columnMat.opacityNode = float(1).sub(up).pow(2.2).mul(0.42);
+    columnMat.colorNode = tint.mul(1.2).mul(glow);
+    // It thins to nothing as you come up to it: a beacon from down the street, never a curtain across the windscreen
+    columnMat.opacityNode = float(1).sub(up).pow(2.2).mul(0.4).mul(smoothstep(9, 45, positionView.z.negate()));
   }
   const postMat = new THREE.MeshBasicNodeMaterial(flat); // a circuit's gate posts: solid enough to read in full sun
-  postMat.colorNode = tint.mul(1.5);
+  postMat.colorNode = tint.mul(1.5).mul(glow);
   postMat.opacityNode = float(0.92).sub(uv().y.mul(0.55));
   const ribbonMat = new THREE.MeshBasicNodeMaterial(flat);
   {
@@ -42,7 +43,7 @@ export function createMarkers(scene, { surfaceY }) {
     const c = fract(along.div(4.4).add(u.mul(0.32)).sub(time.mul(0.5)));
     const mark = smoothstep(0.0, 0.05, c).mul(float(1).sub(smoothstep(0.26, 0.34, c)));
     const side = float(1).sub(smoothstep(0.82, 1.0, u));
-    ribbonMat.colorNode = vec3(0.2, 0.68, 0.98).mul(1.25);
+    ribbonMat.colorNode = vec3(0.2, 0.68, 0.98).mul(1.25).mul(glow);
     ribbonMat.opacityNode = max(mark.mul(0.8), 0.14).mul(side).mul(attribute('fade', 'float'));
     ribbonMat.polygonOffset = true;
     ribbonMat.polygonOffsetFactor = -2;
@@ -194,6 +195,7 @@ export function createMarkers(scene, { surfaceY }) {
   for (const m of [goal, ...starts]) { m.ring.position.y = m.column.position.y = -500; }
   return {
     group, goal, starts, gates, lay, clear,
+    setTime(id) { glow.value = { midnight: 0.3, twilight: 0.55 }[id] ?? 1; },
     ready() { for (const m of [goal, ...starts]) m.ring.position.y = 0; clear(); },
     tick(dt) { time.value = (time.value + dt) % 1000; }
   };

@@ -269,6 +269,7 @@ async function initApp() {
   const modeSwitch = document.getElementById('mode-switch');
   const modeButtons = document.querySelectorAll('[data-mode]');
   touchControls.onAvailabilityChange = placeModeIndicator;
+  if (modeSwitch) new ResizeObserver(placeModeIndicator).observe(modeSwitch);
   const gamepadControls = new GamepadControls(controllerManager, cameraSystem, {
     onCycleMode: (step) => {
       const modes = ['person', 'car', 'cyclist', 'helicopter'];
@@ -286,7 +287,7 @@ async function initApp() {
   // The pill under the selected mode glides from button to button
   function placeModeIndicator() {
     const active = modeSwitch ? modeSwitch.querySelector('.mode-btn.active') : null;
-    if (!active) return;
+    if (!active || !active.offsetWidth) return; // put away during a job
     modeSwitch.style.setProperty('--ind-x', `${active.offsetLeft}px`);
     modeSwitch.style.setProperty('--ind-w', `${active.offsetWidth}px`);
   }
@@ -325,6 +326,7 @@ async function initApp() {
     lightingSystem.uFogDensity.value = Math.max(lightingSystem.uFogDensity.value, HAZE);
     scene.fog.density = lightingSystem.uFogDensity.value;
     colorGrade.applyPreset(lightingSystem.activePresetId);
+    markers.setTime(lightingSystem.activePresetId);
   }
 
   modeButtons.forEach((btn) => btn.addEventListener('click', () => {
@@ -422,7 +424,7 @@ async function initApp() {
     player() {
       const e = controllerManager.getActiveEntity(), p = e.position, mode = controllerManager.activeMode, h = e.heading;
       return { x: p.x, y: p.y, z: p.z, heading: h, speed: e.speed || 0, mode, side: mode === 'car' ? (e.vx || 0) * Math.cos(h) - (e.vz || 0) * Math.sin(h) : 0,
-        air: mode === 'car' ? (Number.isFinite(e.airborne) ? e.airborne : e.airborne === true ? 1 : p.y - city.walkY(p.x, p.z, p.y + 0.5)) : 0 };
+        air: mode === 'car' ? (e.air ?? p.y - city.walkY(p.x, p.z, p.y + 0.5)) : 0 };
     },
     traffic: () => trafficSystem.cars || [],
     /** Jobs are done in the car: brought to where you are if you're on foot, on the bike or in the air */
