@@ -277,6 +277,11 @@ function storeys(G, w, y0, y1, lay, plain, col, R, t0 = 0, t1 = w.len) {
     pane(G, w, t0, t1, y0 + 1.2, y1, 0, lay, col, [u, u + bays, v + rows * k, v + rows]);
   } else pane(G, w, t0, t1, y0, y1, 0, lay, col, [u, u + bays, v, v + rows]);
 }
+/** The ground floor away from the street: plain, but for the flats' own windows on a block of them. */
+function sideFloor(G, it, w) {
+  const S = it.st, flats = S.kind === 'modern' && w.len > 7 && w.over < 3, n = Math.round(w.len / SIZE[L.modLight][0]);
+  pane(G, w, 0, w.len, 0, S.gf, 0, flats ? L.modLight : S.plain, S.col, flats ? [0, n, 0, 1] : null, [0.55, 1]);
+}
 /** A wall with a street through it: down to the ground beside the street, and from the portal's head up over it. */
 function portal(G, it, w, lay, col, R) {
   const S = it.st, y = it.gate, stand = (t0, t1) => pane(G, w, t0, t1, Math.min(it.foot, 0), y, 0, S.plain, col, null, [0.5, 1]);
@@ -321,7 +326,7 @@ export function mass(G, B, it) {
         const g = S.ground === 'shops' ? L.storefront : L.glassGrid, n = Math.max(1, Math.round(w.len / SIZE[g][0]));
         if (w.len > 2.5) pane(B, w, 0, w.len, 0, S.gf, 0, g, S.ground === 'shops' && S.col !== C.white ? mul(S.col, 0.8) : S.trim, S.ground === 'shops' ? [0, n, 1, 0] : [0, n, 0, 1], [0.7, 1]);
         else pane(B, w, 0, w.len, 0, S.gf, 0, S.plain, S.col, null, [0.55, 1]);
-      } else pane(B, w, 0, w.len, 0, S.gf, 0, S.plain, S.col, null, [0.55, 1]);
+      } else sideFloor(B, it, w);
       y = S.gf;
     } else if (y < 0.1) footing(G, it, w);
     if (S.kind === 'ramp') { decks(G, w, H, S); continue; }
@@ -472,7 +477,7 @@ export function dress(D, it) {
     footing(G, it, w);
     if (w.shops.length || (w.front && w.len > 2.8)) shopLine(D, it, w, R);
     else {
-      pane(G, w, 0, w.len, 0, S.gf, 0, S.plain, S.col, null, [0.55, 1]);
+      sideFloor(G, it, w);
       if (S.kind === 'warehouse' && w.over < 1 && w.len > 9) docks(D, it, w, R);
       else if (w.over < 1 && w.len > 4) backDoor(D, it, w, R);
     }
@@ -499,13 +504,13 @@ export function dress(D, it) {
   if (S.gf && brick && H > S.gf + 2) moulding(G, it, (w) => !!w.front && !w.ground && show(w), [[0, S.gf - 0.05], [0.1, S.gf - 0.02], [0.12, S.gf + 0.12], [0, S.gf + 0.17]], L.limestone, S.trim);
   if (S.gf && !brick && H > S.gf + 2) moulding(G, it, (w) => !!w.front && !w.ground && show(w), [[0, S.gf - 0.06], [0.16, S.gf - 0.06], [0.16, S.gf + 0.14], [0, S.gf + 0.14]], L.metal, S.kind === 'glass' ? C.steel : C.dark);
   if (!S.gf && brick) moulding(G, it, (w) => face(w) && !w.ground, [[0.07, Math.min(0, it.foot)], [0.07, 0.62], [0, 0.72]], L.limestone, S.trim);
-  if (brick && H < 17) for (const w of it.walls) if (w.front && !w.ground && it.faces[w.i] === S.up) sills(G, it, w);
+  if (brick && H < 17 && !D.small) for (const w of it.walls) if (w.front && !w.ground && it.faces[w.i] === S.up) sills(G, it, w);
   const main = front1(it);
   if (main && brick && main.len > 7 && it.seed % 5 < 3) pediment(D, it, main, R);
   if (S.kind === 'walkup' && main) walkup(D, it, main, R);
   if (S.kind === 'modern') for (const w of it.walls) if (show(w) && w.len > 9 && !w.ground) balconies(D, it, w, R);
   if (S.kind === 'glass' && H > 16) corners(G, it);
-  if ((S.kind === 'warehouse' || S.kind === 'walkup') && H > 9 && it.seed % 3 === 0) {
+  if ((S.kind === 'warehouse' || S.kind === 'walkup') && H > 9 && it.seed % 3 === 0 && !D.small) {
     const w = it.walls.find((q) => !q.front && !q.ground && q.over < 1 && q.len > 6.5);
     if (w) fireEscape(G, it, w, R);
   }
@@ -513,7 +518,7 @@ export function dress(D, it) {
   if (S.kind === 'warehouse' && main && !main.shops.length && S.gf === 0) docks(D, it, main, R);
   if (S.kind === 'works' || S.kind === 'plain') works(D, it, R);
   if (S.kind === 'ramp' && main) rampMouth(D, it, main);
-  roofTop(D, it, R);
+  if (!D.small || H > 12) roofTop(D, it, R);
 }
 
 /** Stone sills standing out from the wall where the layer has them painted. */

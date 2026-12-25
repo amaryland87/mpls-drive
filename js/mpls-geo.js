@@ -1141,7 +1141,7 @@ export function buildDetail(T, atlas, signRes = 84) {
   const B = { p: [], uv: [] };
   if (atlas) for (const s of T.s) signGeo(G, B, s, atlas);
   // [Mpls] the big buildings' cornices, shopfronts and roofs, the skyways' framing, the street furniture
-  const D = nearSet(G);
+  const D = nearSet(G, signRes < 60);
   for (const it of T.bl) dress(D, it);
   for (const s of T.sk) skyway(G, s, D);
   for (const [kind, x10, z10, a100] of T.fu) furniture(D, kind, x10 / 10, z10 / 10, a100 / 100);

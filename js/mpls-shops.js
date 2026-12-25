@@ -153,8 +153,8 @@ function normals(p) {
   return n;
 }
 /** What a piece's near detail is drawn into. */
-export function nearSet(G) {
-  const D = { G, y0: 0 };
+export function nearSet(G, small = false) {
+  const D = { G, y0: 0, small };                          // (small: a phone, spared the finest of it)
   D.signs = new Signs(D);
   D.glass = new Glass(D);
   D.clear = new Clear(D);
