@@ -10,6 +10,8 @@
 // Each piece is one indexed mesh whose core comes first in the index and whose fine parts (steps, railings, soffits,
 // shrubs, corner boards) come after, so that a far piece can draw just the core (mpls-house-mat.js).
 
+import { kerbLift } from './mpls-streets.js';
+
 /* Layers of tex/house.jpg and the metres a tile of each covers; from DOOR_A on, sheets of whole units.            */
 const L = {
   clap: 0, wide: 1, stucco: 2, brick: 3, buff: 4, shakes: 5, fish: 6, timber: 7, shingle: 8, board: 9, stone: 10,
@@ -345,16 +347,23 @@ function steps(m, H, s, d, y, w, rail) {
 function walk(m, s, d, w, sidewalkAt, reach, least = 0) {
   if (!sidewalkAt) return;
   let end = least;                                              // (as far as this if there's nothing to meet)
+  const at = (q) => sidewalkAt(m.ox + m.tx * s + m.nx * q, m.oz + m.tz * s + m.nz * q);
   for (let q = d + 0.4; q < d + reach; q += 0.5) {
-    if (sidewalkAt(m.ox + m.tx * s + m.nx * q, m.oz + m.tz * s + m.nz * q)) { end = q; break; }
+    if (!at(q)) continue;
+    end = q;
+    if (q > d + 0.5) for (let k = 0.25; k > 0.03; k /= 2) end += at(end) ? -k : k;   // (its very edge)
+    break;
   }
   if (!end) return;
   m.fine = least ? 0 : 1;
-  const n = Math.max(1, Math.round((end - d) / 3)), a = s - w / 2, b = s + w / 2, k0 = m.nv;
+  // (its last 1.4 m climbs with the verge to the sidewalk, which stands a kerb's height over the lawns)
+  const foot = Math.max(d + 0.1, end - 1.45);
+  const n = Math.max(1, Math.round((foot - d) / 4)) + 1, a = s - w / 2, b = s + w / 2, k0 = m.nv;
   m.room(n * 2 + 2, n * 6);
   for (let i = 0; i <= n; i++) {
-    const q = d + (end + 0.05 - d) * i / n;
-    for (const x of [a, b]) m.vert(x, Math.max(m.ground(x, q), m.ground(x + (x === a ? 0.3 : -0.3), q)) + 0.045, q, 0, 1, 0, (x - a) / 1.5, -q / 1.3, L.concrete, CONCRETE, 0.95);
+    const q = i === n ? end + 0.05 : d + (foot - d) * i / (n - 1);
+    const up = 0.045 + 1.35 * kerbLift(m.ox + m.tx * s + m.nx * (q + 0.05), m.oz + m.tz * s + m.nz * (q + 0.05));
+    for (const x of [a, b]) m.vert(x, Math.max(m.ground(x, q), m.ground(x + (x === a ? 0.3 : -0.3), q)) + up, q, 0, 1, 0, (x - a) / 1.5, -q / 1.3, L.concrete, CONCRETE, 0.95);
   }
   const f = m.fine, I = m.idx[f];
   for (let i = 0; i < n; i++) {

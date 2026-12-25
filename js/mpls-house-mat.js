@@ -35,6 +35,8 @@ export function createHouses({ tex, lowPower = false, anisotropy = 4 }) {
   const ready = Promise.all([load('house' + s, true, colorTex), load('house-n' + s, false, normalTex)]);
 
   const mat = new THREE.MeshStandardNodeMaterial({ metalness: 0, side: THREE.FrontSide });
+  // (a front walk climbs over the verge, which is drawn nearer than it is: mpls-city.js lift; so this is too, and more)
+  Object.assign(mat, { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 });
   mat.shadowSide = THREE.DoubleSide;                       // (a wall seen from behind, by the sun, still throws its shadow)
   const la = attribute('la', 'vec4');                       // layer, occlusion, a window's own number, light after dark (bytes, normalised)
   const layer = round(la.x.mul(255)), P = uv().mul(64);
