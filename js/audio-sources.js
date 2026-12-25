@@ -209,7 +209,7 @@ class CityAudioSources {
     for (let i = 0; i < this.peds.length; i++) {
       const ped = this.peds[i];
       if (!ped.placed) continue;
-      const y = ground.at(ped.x, ped.z, Infinity) + 0.02; // [Mpls] on the hills, sidewalk or crosswalk
+      const y = ground.walk(ped.x, ped.z, Infinity) + 0.02; // [Mpls] on the hills, sidewalk or crosswalk
       this.person(ped, ped.x, y, ped.z, ped.v, true, ped.rig);
     }
     for (let i = 0; i < this.signalSites.length; i++) {
