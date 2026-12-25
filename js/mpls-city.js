@@ -75,6 +75,7 @@ export async function createCity({ scene, renderer, base, tex, lowPower = false 
     const n = lowPower ? 256 : 512;
     const read = (file) => new Promise((res, rej) => {
       const img = new Image();
+      img.crossOrigin = 'anonymous'; // (a host may redirect its big files to another)
       img.onload = () => res(img);
       img.onerror = () => rej(new Error('texture ' + file));
       img.src = tex + file;

@@ -17,6 +17,7 @@ export function createHouses({ tex, lowPower = false, anisotropy = 4 }) {
   const n = lowPower ? 256 : 512;
   async function load(file, srgb, node) {
     const img = new Image();
+    img.crossOrigin = 'anonymous'; // (a host may redirect its big files to another)
     await new Promise((res, rej) => { img.onload = res; img.onerror = () => rej(new Error('texture ' + file)); img.src = tex + file; });
     const layers = Math.round(img.naturalHeight / img.naturalWidth), cv = document.createElement('canvas');
     cv.width = n; cv.height = n * layers;

@@ -10,6 +10,7 @@ import { cityUniforms } from './tsl-materials.js';
 const hash = (p) => fract(sin(dot(p, vec2(127.1, 311.7))).mul(43758.5453));
 const image = (url) => new Promise((res, rej) => {
   const img = new Image();
+  img.crossOrigin = 'anonymous'; // (a host may redirect its big files to another)
   img.onload = () => res(img);
   img.onerror = () => rej(new Error('texture ' + url));
   img.src = url;

@@ -196,6 +196,7 @@ class MplsMapSystem {
     this.overview = null;
     this.streets = null; // [Path2D by class] by square kilometre, from the street graph
     const img = new Image();
+    img.crossOrigin = 'anonymous'; // (a host may redirect its big files to another)
     img.onload = () => {
       const c = document.createElement('canvas'), w = c.width = img.naturalWidth, h = c.height = img.naturalHeight;
       const g = c.getContext('2d', { willReadFrequently: true });
