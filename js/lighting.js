@@ -295,6 +295,13 @@ class LightingSystem {
     this.bakeEnvironmentMap();
   }
 
+  /** [Mpls] The shadow maps' size (js/mpls-quality.js), never over what start-up chose; the map is remade on the next frame */
+  setShadowQuality(tile) {
+    this.shadowTile ??= this.sunLight.shadow.mapSize.x;
+    const size = Math.min(tile, this.shadowTile);
+    this.sunLight.shadow.mapSize.set(size, size);
+  }
+
   update(focusPos) {
     // SunLightShadow automatically fits & texel-snaps its 2 cascades to the view camera frustum
     // every frame inside SunShadowNode.renderShadow(), splitting [near, far] halfway between a uniform and a

@@ -98,10 +98,11 @@ class TouchControls {
     this.reset();
     if (!this.root) return;
     // [Mpls] In the car, the up button is the handbrake: hold it to drift
-    const labels = { up: mode === 'helicopter' ? 'Ascend' : mode === 'car' ? 'Drift' : 'Jump', down: 'Descend' };
+    const labels = { up: mode === 'helicopter' ? 'Ascend' : mode === 'car' ? 'Drift' : 'Jump', down: 'Descend', boost: 'Boost' };
     for (const button of this.buttons) {
       const action = button.getAttribute('data-touch-action');
-      button.hidden = (action === 'up' && mode === 'cyclist') || (action === 'down' && mode !== 'helicopter');
+      button.hidden = (action === 'up' && mode === 'cyclist') || (action === 'down' && mode !== 'helicopter')
+        || (action === 'boost' && (mode !== 'car' || !('boost' in this.controller.keys))); // [Mpls]
       button.setAttribute('aria-label', labels[action]);
       const label = this.root.querySelector(`[data-touch-label="${action}"]`);
       if (label) label.textContent = labels[action];
