@@ -3,7 +3,7 @@ import { pass, mrt, output, normalView, positionView, metalness, roughness, vec2
 import { ssr } from 'three/addons/tsl/display/SSRNode.js';
 import { createPostProcessing } from './post-processing.js';
 import { ClusteredLighting } from 'three/addons/lighting/ClusteredLighting.js';
-import { getLocationLabel, isTypingInField, ROADS, NYC_LANDMARKS, TELEPORT_LOCATIONS, setCity } from './city-config.js';
+import { getLocationLabel, isTypingInField, TELEPORT_LOCATIONS, setCity } from './city-config.js';
 import { ThirdPersonControllerManager } from './controllers.js';
 import { TouchControls } from './touch-controls.js';
 import { GamepadControls } from './gamepad-controls.js';
@@ -15,18 +15,24 @@ import { CityAudioSystem } from './audio-system.js';
 import { createCity } from './mpls-city.js';
 import { createMplsTraffic } from './mpls-traffic.js';
 import { createTransit } from './mpls-transit.js';
-import { createPlaces } from './mpls-places.js';
+import { createPlaces, factOf } from './mpls-places.js';
+import { createMarkers } from './mpls-markers.js';
+import { loadGame, loadSettings, saveSettings } from './mpls-save.js';
+import { AutoQuality, LEVELS, levelIndex, pixelRatio } from './mpls-quality.js';
 import { showPlayCount } from './play-count.js';
 
 // Application setup, shader warm-up and frame loop: Slop New York's main.js, with Minneapolis (mpls-city.js) in place
 // of its Manhattan. The city streams in round the camera, built off the main thread, so it is loaded before the first
-// frame only near where you start; the rest arrives as you go.
+// frame only near where you start; the rest arrives as you go. The game itself (js/mpls-game.js) and its screens
+// (js/mpls-ui.js) load after the first frame, so they never hold the city up.
 
 // Phones and small machines get less city at once (and a smaller facade texture).
 const LOW_POWER = Math.min(window.screen.width, window.screen.height) < 520 || (navigator.hardwareConcurrency || 8) <= 4;
 // The city's baked data (tools/bake_tiles.py, make_textures.py).
 const CITY_DATA = './city/';
 const CITY_TEX = './tex/';
+// #debug: a hook for scripted checks (window.__mpls), straight into the street with no title and the quality held still
+const DEBUG = location.hash.startsWith('#debug'), NO_TITLE = DEBUG && !/[?&]title/.test(location.search);
 
 async function initApp() {
   const container = document.getElementById('canvas-container');
@@ -41,9 +47,8 @@ async function initApp() {
     loadingFill.style.transform = `scaleX(${Math.min(1, Math.max(0, p))})`;
   };
 
-  if (loadingStatus) {
-    loadingStatus.textContent = `Initializing Three.js r${THREE.REVISION} WebGPURenderer & TSL Shaders...`;
-  }
+  const settings = loadSettings(), saved = loadGame();
+  if (loadingStatus) loadingStatus.textContent = 'Starting up';
 
   // 1. Initialize Three.js WebGPURenderer with 32-bit float reversedDepthBuffer
   const renderer = new THREE.WebGPURenderer({
@@ -75,7 +80,7 @@ async function initApp() {
   markInit('lighting');
 
   if (loadingStatus) {
-    loadingStatus.textContent = 'Loading Minneapolis...';
+    loadingStatus.textContent = 'Laying out the streets';
   }
 
   // 3. Minneapolis: the ground and its hills, bridges, and the tiles round where you start (mpls-city.js)
@@ -129,7 +134,6 @@ async function initApp() {
 
   const cameraSystem = new CameraSystem(renderer.domElement, controllerManager);
   const touchControls = new TouchControls(controllerManager);
-  const soundButton = document.getElementById('btn-sound');
   // The traffic on Minneapolis's streets (mpls-traffic.js): Slop New York's traffic.js on a road network from them
   // [Mpls] The tiles where the player starts are asked for first: the worker fetches and builds them while this
   // thread works out the traffic's lanes
@@ -141,36 +145,27 @@ async function initApp() {
   markInit('traffic');
   // [Mpls] The Blue and Green Line trains, to Metro Transit's timetable (mpls-transit.js)
   const transit = await createTransit(scene, { surfaceY: (x, z) => city.surfaceY(x, z) });
-  const audioSystem = new CityAudioSystem({ controllerManager, trafficSystem, highwayTraffic, streetDetails }, {
-    onStateChange: updateSoundButton
-  });
-  // The places to find (mpls-places.js)
-  const places = createPlaces(scene, { audio: audioSystem });
+  const audioSystem = new CityAudioSystem({ controllerManager, trafficSystem, highwayTraffic, streetDetails });
+  audioSystem.setVolume(settings.volume);
+  // The places to find (mpls-places.js), and the game's marks in the street (mpls-markers.js)
+  const places = createPlaces(scene, { surfaceY: city.walkY, found: saved.found });
+  const markers = createMarkers(scene, { surfaceY: city.walkY });
   // What muffles a sound: whole buildings between it and you (audio-acoustics.js), not every wall and tree trunk
   audioSystem.acoustics.controllers = { nearColliders: (x, z, r) => city.nearBuildings(x, z, r) };
-  function updateSoundButton() {
-    if (!soundButton) return;
-    soundButton.disabled = !audioSystem.supported;
-    soundButton.setAttribute('aria-pressed', String(audioSystem.enabled));
-    soundButton.setAttribute('aria-label', audioSystem.enabled ? 'Mute sound' : 'Enable sound');
-    soundButton.title = audioSystem.supported ? `${audioSystem.enabled ? 'Mute' : 'Enable'} sound [N]` : 'Web Audio is unavailable';
-    soundButton.querySelector('use').setAttribute('href', audioSystem.enabled ? '#i-sound' : '#i-sound-off');
-  }
-  soundButton?.addEventListener('click', () => audioSystem.setEnabled(!audioSystem.enabled));
-  updateSoundButton();
   // pagehide also covers navigation away on mobile; preserve the context across back-forward cache restores.
   window.addEventListener('pagehide', (event) => {
     savePlayerState();
+    game?.store();
     if (!event.persisted) audioSystem.dispose();
   });
-  document.addEventListener('visibilitychange', () => { if (document.hidden) savePlayerState(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { savePlayerState(); game?.store(); } });
   markInit('controllers');
 
   // Wait for the tiles round the start, and the streets, houses and trees nearest it, behind the loading screen
   {
     const p = controllerManager.getActiveEntity().position;
     await city.whenReady(p.x, p.z, 700, 450, (f) => {
-      if (loadingStatus) loadingStatus.textContent = `Loading Minneapolis... ${Math.round(f * 100)}%`;
+      if (loadingStatus) loadingStatus.textContent = `Putting up the buildings, ${Math.round(f * 100)}%`;
       setLoadingProgress(f * 0.5);
     });
     // The buildings round the start are there now: place everyone again, clear of them (and on the first visit, in
@@ -242,66 +237,58 @@ async function initApp() {
   const colorGrade = createPostProcessing(renderer, scenePassColor, reflections);
   const renderPipeline = new THREE.RenderPipeline(renderer, colorGrade.outputNode);
 
-  // 6. Wire UI Controls (Strictly using safe DOM APIs: textContent, classList, addEventListener)
-  const modeButtons = document.querySelectorAll('[data-mode]');
-  const cameraButtons = document.querySelectorAll('[data-camera]');
-  const timeButtons = document.querySelectorAll('[data-time]');
-  const teleportButtons = document.querySelectorAll('[data-teleport]');
-  const hudToggleBtn = document.getElementById('btn-toggle-hud');
-  const modeSwitch = document.getElementById('mode-switch');
-  touchControls.onAvailabilityChange = placeModeIndicator;
+  // [Mpls] Quality (mpls-quality.js): how many pixels, how fine the shadows, and whether to reflect and bloom
+  let quality = null;
+  const screenPixels = () => pixelRatio(LEVELS[quality], window.innerWidth, window.innerHeight, window.devicePixelRatio, LOW_POWER);
+  function setQuality(level) {
+    const i = typeof level === 'number' ? level : levelIndex(level);
+    if (i === quality) return;
+    quality = i;
+    const q = LEVELS[i];
+    renderer.setPixelRatio(screenPixels());
+    lightingSystem.setShadowQuality(q.shadow);
+    const out = colorGrade.outputFor(q);
+    if (renderPipeline.outputNode !== out) {
+      renderPipeline.outputNode = out;
+      renderPipeline.needsUpdate = true;
+    }
+  }
+  let autoQuality = null;
+  /** The setting: a level to keep to, or 'auto' */
+  function chooseQuality(choice) {
+    autoQuality = null;
+    if (choice === 'auto') {
+      const from = LOW_POWER ? 1 : 2;
+      setQuality(from);
+      if (!DEBUG) autoQuality = new AutoQuality(from, { high: LOW_POWER ? 2 : 3 });
+    } else setQuality(choice);
+  }
+  chooseQuality(settings.quality);
 
-  const elFps = document.getElementById('hud-fps');
-  const elMode = document.getElementById('hud-active-mode');
-  const elCamera = document.getElementById('hud-active-camera');
-  const elSpeed = document.getElementById('hud-speed');
-  const elSpeedMeter = document.getElementById('hud-speed-meter');
-  const elAltitude = document.getElementById('hud-altitude');
-  const elLocation = document.getElementById('hud-location');
-  const elControlsHint = document.getElementById('hud-controls-hint');
+  // 6. What the player does: modes, cameras and time of day (the buttons and screens are js/mpls-ui.js's)
+  let ui = null, game = null;
+  const modeSwitch = document.getElementById('mode-switch');
+  const modeButtons = document.querySelectorAll('[data-mode]');
+  touchControls.onAvailabilityChange = placeModeIndicator;
+  if (modeSwitch) new ResizeObserver(placeModeIndicator).observe(modeSwitch);
   const gamepadControls = new GamepadControls(controllerManager, cameraSystem, {
     onCycleMode: (step) => {
       const modes = ['person', 'car', 'cyclist', 'helicopter'];
       selectMode(modes[(modes.indexOf(controllerManager.activeMode) + step + modes.length) % modes.length]);
     },
     onCycleCamera: cycleCamera,
-    onToggleMap: () => mapSystem.toggleFullMap(!mapSystem.isFullMapOpen),
-    onCloseMap: () => mapSystem.toggleFullMap(false)
+    onToggleMap: () => { if (!ui?.blocking) mapSystem.toggleFullMap(!mapSystem.isFullMapOpen); },
+    onMenu: () => ui?.toggleMenu(),
+    onMenuMove: (dir) => ui?.move(dir),
+    onPhone: () => ui?.openPhone(),
+    onAgain: () => ui?.again(),
+    onUse: () => game?.interact()
   });
 
-  // Keyboard guide for each mode: [keys, action]
-  const controlHints = {
-    person: [[['W', 'S'], 'Walk / Run'], [['A', 'D'], 'Turn'], [['Space'], 'Jump'], [['Drag'], 'Orbit']],
-    car: [[['W', 'S'], 'Drive / Reverse'], [['A', 'D'], 'Steer'], [['Space'], 'Drift'], [['B'], 'Horn'], [['Drag'], 'Orbit']],
-    cyclist: [[['W', 'S'], 'Pedal / Brake'], [['A', 'D'], 'Lean & Turn'], [['Drag'], 'Orbit']],
-    helicopter: [[['W', 'S'], 'Pitch'], [['A', 'D'], 'Yaw'], [['Space', 'E'], 'Ascend'], [['Q', 'C'], 'Descend']]
-  };
-  // Top speeds in mph (controllers.js caps them at 8.2, 36, 19 & 52 m/s): full scale of the speed meter
-  const topSpeedMph = { person: 18, car: 81, cyclist: 43, helicopter: 116 };
-
-  function renderControlHints(mode) {
-    if (!elControlsHint) return;
-    const items = (controlHints[mode] || []).map(([keys, action]) => {
-      const item = document.createElement('span');
-      item.className = 'hint';
-      for (const key of keys) {
-        const kbd = document.createElement('kbd');
-        kbd.textContent = key;
-        item.appendChild(kbd);
-      }
-      const label = document.createElement('span');
-      label.className = 'hint-label';
-      label.textContent = action;
-      item.appendChild(label);
-      return item;
-    });
-    elControlsHint.replaceChildren(...items);
-  }
-
-  // The taxi-yellow pill under the selected mode glides from button to button
+  // The pill under the selected mode glides from button to button
   function placeModeIndicator() {
     const active = modeSwitch ? modeSwitch.querySelector('.mode-btn.active') : null;
-    if (!active) return;
+    if (!active || !active.offsetWidth) return; // put away during a job
     modeSwitch.style.setProperty('--ind-x', `${active.offsetLeft}px`);
     modeSwitch.style.setProperty('--ind-w', `${active.offsetWidth}px`);
   }
@@ -312,30 +299,21 @@ async function initApp() {
     gamepadControls.reset();
     modeButtons.forEach((btn) => {
       btn.classList.toggle('active', btn.getAttribute('data-mode') === mode);
+      btn.setAttribute('aria-pressed', String(btn.getAttribute('data-mode') === mode));
     });
     document.body.dataset.mode = mode;
     placeModeIndicator();
-    const ent = controllerManager.getActiveEntity();
-    if (elMode) elMode.textContent = ent.label;
-    renderControlHints(mode);
-
+    ui?.modeChanged(mode);
     // If currently on a static scenic camera, switch to 3rd-Person Chase so user sees their selected character/vehicle
-    const currentCam = cameraSystem.getActivePreset();
-    if (currentCam.category !== 'follow') {
-      selectCamera('chase', false);
-    }
+    if (cameraSystem.getActivePreset().category !== 'follow') selectCamera('chase', false);
   }
 
   function selectCamera(camId, snap = false) {
     cameraSystem.setCameraPreset(camId, snap);
-    cameraButtons.forEach((btn) => {
-      btn.classList.toggle('active', btn.getAttribute('data-camera') === camId);
-    });
-    const preset = cameraSystem.getActivePreset();
-    if (elCamera) elCamera.textContent = preset.name;
+    ui?.cameraChanged(cameraSystem.getActivePreset());
   }
 
-  // Steps through CAMERA_PRESETS (V / Shift+V, and the arrows either side of the camera name)
+  // Steps through CAMERA_PRESETS (V / Shift+V)
   function cycleCamera(step) {
     const n = CAMERA_PRESETS.length;
     const idx = CAMERA_PRESETS.findIndex((p) => p.id === cameraSystem.activePresetId);
@@ -346,10 +324,16 @@ async function initApp() {
   // The city streams in about 2.5 km round you, so a little more haze than NYC's hides where it ends
   const HAZE = 0.00055;
   const weather = createWeather({ scene, lighting: lightingSystem, lowPower: LOW_POWER });
+  function setWeather(next) {
+    weather.set(next);
+    controllerManager.gripScale = weather.grip; // (vehicle-drive.js, vehicle-effects.js)
+    controllerManager.road = weather.season === 'winter' ? 'snow' : weather.sky === 'wet' ? 'wet' : 'dry';
+  }
   /** The weather: { season, sky } (mpls-weather.js), either of them */
   function selectWeather(next) {
-    weather.set(next);
+    setWeather(next);
     selectTime(lightingSystem.activePresetId, true);
+    ui?.weatherChanged();
   }
   function selectTime(timeId, force = false) {
     lightingSystem.applyPreset(timeId, force);
@@ -357,123 +341,18 @@ async function initApp() {
     lightingSystem.uFogDensity.value = Math.max(lightingSystem.uFogDensity.value, HAZE);
     scene.fog.density = lightingSystem.uFogDensity.value;
     colorGrade.applyPreset(lightingSystem.activePresetId);
-    timeButtons.forEach((btn) => {
-      btn.classList.toggle('active', btn.getAttribute('data-time') === timeId);
-    });
+    markers.setTime(lightingSystem.activePresetId);
   }
 
-  // Popovers (native [popover]: light dismiss & Esc for free) open against the control that toggles them: data-anchor
-  // names the element they sit above / below, data-align the one whose right edge they line up with
-  const popovers = document.querySelectorAll('.popover[popover]');
-  const supportsPopover = typeof HTMLElement.prototype.togglePopover === 'function';
-  function closePopovers() {
-    if (!supportsPopover) return;
-    popovers.forEach((pop) => {
-      if (pop.matches(':popover-open')) pop.hidePopover();
-    });
-  }
-  popovers.forEach((pop) => {
-    const invoker = document.querySelector(`[popovertarget="${pop.id}"]`);
-    pop.addEventListener('beforetoggle', (e) => {
-      const open = e.newState === 'open';
-      if (invoker) invoker.classList.toggle('is-open', open);
-      if (!open) return;
-      const anchor = document.getElementById(pop.dataset.anchor) || invoker;
-      const align = document.getElementById(pop.dataset.align) || invoker;
-      if (!anchor || !align) return;
-      const r = anchor.getBoundingClientRect();
-      const spaceAbove = Math.max(0, r.top - 20);
-      const spaceBelow = Math.max(0, window.innerHeight - r.bottom - 20);
-      let above = pop.dataset.side === 'above';
-      // The camera control moves to the top on touch screens; open toward the available space.
-      if ((above ? spaceAbove : spaceBelow) < 160) above = spaceAbove > spaceBelow;
-      pop.style.right = `${Math.max(8, window.innerWidth - align.getBoundingClientRect().right)}px`;
-      if (above) {
-        pop.style.top = 'auto';
-        pop.style.bottom = `${window.innerHeight - r.top + 8}px`;
-        pop.style.maxHeight = `${spaceAbove}px`;
-      } else {
-        pop.style.bottom = 'auto';
-        pop.style.top = `${r.bottom + 8}px`;
-        pop.style.maxHeight = `${spaceBelow}px`;
-      }
-    });
-  });
-
-  modeButtons.forEach((btn) => {
-    btn.addEventListener('click', () => {
-      selectMode(btn.getAttribute('data-mode'));
-    });
-  });
-
-  cameraButtons.forEach((btn) => {
-    btn.addEventListener('click', () => {
-      selectCamera(btn.getAttribute('data-camera'), true);
-      closePopovers();
-    });
-  });
-
-  const camPrevBtn = document.getElementById('cam-prev');
-  const camNextBtn = document.getElementById('cam-next');
-  if (camPrevBtn) camPrevBtn.addEventListener('click', () => cycleCamera(-1));
-  if (camNextBtn) camNextBtn.addEventListener('click', () => cycleCamera(1));
-
-  timeButtons.forEach((btn) => {
-    btn.addEventListener('click', () => {
-      selectTime(btn.getAttribute('data-time'));
-    });
-  });
+  modeButtons.forEach((btn) => btn.addEventListener('click', () => {
+    if (!game?.mission || btn.getAttribute('data-mode') === 'car') selectMode(btn.getAttribute('data-mode'));
+  }));
 
   // A mouse click mustn't leave the focus on a HUD button, or Space (jump / ascend) and Enter would press it again
   document.addEventListener('click', (e) => {
-    const btn = e.target instanceof Element ? e.target.closest('button') : null;
+    const btn = e.target instanceof Element ? e.target.closest('.hud button') : null;
     if (btn && e.detail > 0) btn.blur();
   });
-
-  // Where you are: the place's name over its street corner, drawn as a pair of NYC street-name signs
-  const roadNames = new Set(ROADS.map((r) => r.name));
-  const placeNames = new Set(NYC_LANDMARKS.map((l) => l.name));
-  let locationText = '';
-  function renderLocation(label) {
-    if (!elLocation || label === locationText) return;
-    locationText = label;
-    let place = '';
-    let streets = label;
-    const split = label.indexOf(' · ');
-    if (split >= 0) {
-      place = label.slice(0, split);
-      streets = label.slice(split + 3);
-    } else if (placeNames.has(label) || (!label.includes(' & ') && !roadNames.has(label))) {
-      place = label;
-      streets = '';
-    }
-    const nodes = [];
-    if (place) {
-      const el = document.createElement('div');
-      el.className = 'location-place';
-      el.textContent = place;
-      nodes.push(el);
-    }
-    if (streets) {
-      const row = document.createElement('div');
-      row.className = 'location-signs';
-      if (streets.startsWith('near ')) {
-        streets = streets.slice(5);
-        const near = document.createElement('span');
-        near.className = 'location-near';
-        near.textContent = 'near';
-        row.appendChild(near);
-      }
-      for (const name of streets.split(' & ')) {
-        const sign = document.createElement('span');
-        sign.className = 'street-sign';
-        sign.textContent = name;
-        row.appendChild(sign);
-      }
-      nodes.push(row);
-    }
-    elLocation.replaceChildren(...nodes);
-  }
 
   // [Mpls] Minneapolis's streets run every which way: a teleport lands in the nearest lane (the walker on the
   // sidewalk beside it), facing along it, rather than at the point with a fixed heading
@@ -491,17 +370,15 @@ async function initApp() {
   function teleportTo(x, z, heading = Math.PI) {
     const mode = controllerManager.activeMode;
     const street = mode === 'helicopter' ? null : onStreet(x, z, mode);
-    if (street) ({ x, z, heading } = street);
+    return placeAt(street || { x, z, heading });
+  }
+  /** Set the player down at a spot, facing a way, with the camera behind */
+  function placeAt({ x, z, heading }) {
     const destination = controllerManager.teleportActiveTo(x, z, heading);
     touchControls.reset();
     gamepadControls.reset();
     cameraSystem.resetForTeleport();
     selectCamera('chase', true);
-    mapSystem.waypoint = {
-      x: destination.x,
-      z: destination.z,
-      name: getLocationLabel(destination.x, destination.z)
-    };
     return destination;
   }
 
@@ -513,91 +390,29 @@ async function initApp() {
       controllerManager.resetInput();
       touchControls.setEnabled(!open);
       gamepadControls.setEnabled(!open);
-      const mapHint = document.getElementById('fullmap-hover-info');
-      if (open && touchControls.available && mapHint) {
-        mapHint.textContent = 'Tap to teleport · Drag to pan · Use + / − to zoom';
-      }
-    },
-    onTeleport: teleportTo
+      ui?.mapToggled(open);
+    }
   });
   mapSystem.trafficSystem = trafficSystem;
+  mapSystem.blocked = () => !!ui?.blocking;
+  mapSystem.travel = (to) => { game?.setWaypoint(null); app.travel(to, false); };
 
-  teleportButtons.forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const key = btn.getAttribute('data-teleport');
-      const loc = TELEPORT_LOCATIONS[key];
-      if (loc) {
-        teleportTo(loc.x, loc.z, loc.heading);
-      }
-      closePopovers();
-    });
-  });
-
-  const openMapBtn = document.getElementById('btn-open-map');
-  if (openMapBtn) openMapBtn.addEventListener('click', () => mapSystem.toggleFullMap(true));
-
-  if (hudToggleBtn) {
-    hudToggleBtn.addEventListener('click', () => {
-      document.body.classList.toggle('hud-minimized');
-      const isMin = document.body.classList.contains('hud-minimized');
-      hudToggleBtn.setAttribute('aria-pressed', String(isMin));
-      hudToggleBtn.setAttribute('aria-label', isMin ? 'Show HUD' : 'Hide HUD');
-      hudToggleBtn.title = isMin ? 'Show the HUD [H]' : 'Clean view: hide the HUD [H]';
-      if (isMin) closePopovers();
-    });
-  }
-
-  // Global keyboard shortcuts for modes (1-4), cameras (V / 5-0), and HUD (H)
+  // Keys for the modes (1-4), cameras (V, 5-0), sound (N) and horn (B). The menus' own keys are in mpls-ui.js.
+  const CAMERA_KEYS = { Digit5: 'chase', Digit6: 'action', Digit7: 'pov', Digit8: 'nicollet', Digit9: 'stadium', Digit0: 'stoneArch' };
+  const MODE_KEYS = { Digit1: 'person', Digit2: 'car', Digit3: 'cyclist', Digit4: 'helicopter' };
   window.addEventListener('keydown', (e) => {
-    if (isTypingInField(e)) return;
-    switch (e.code) {
-      case 'Digit1':
-        selectMode('person');
-        break;
-      case 'Digit2':
-        selectMode('car');
-        break;
-      case 'Digit3':
-        selectMode('cyclist');
-        break;
-      case 'Digit4':
-        selectMode('helicopter');
-        break;
-      case 'Digit5':
-        selectCamera('chase', true);
-        break;
-      case 'Digit6':
-        selectCamera('action', true);
-        break;
-      case 'Digit7':
-        selectCamera('pov', true);
-        break;
-      case 'Digit8':
-        selectCamera('nicollet', true);
-        break;
-      case 'Digit9':
-        selectCamera('stadium', true);
-        break;
-      case 'Digit0':
-        selectCamera('stoneArch', true);
-        break;
-      case 'KeyV':
-        cycleCamera(e.shiftKey ? -1 : 1);
-        break;
-      case 'KeyH':
-        if (hudToggleBtn) hudToggleBtn.click();
-        break;
-      case 'KeyN':
-        if (!e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) audioSystem.setEnabled(!audioSystem.enabled);
-        break;
-      case 'KeyB':
-        if (!e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey && !mapSystem.isFullMapOpen) audioSystem.honk(controllerManager.getActiveEntity());
-        break;
-    }
+    if (isTypingInField(e) || e.repeat || e.metaKey || e.ctrlKey || e.altKey || ui?.blocking || mapSystem.isFullMapOpen) return;
+    if (MODE_KEYS[e.code]) { if (!game?.mission) selectMode(MODE_KEYS[e.code]); }
+    else if (CAMERA_KEYS[e.code]) selectCamera(CAMERA_KEYS[e.code], true);
+    else if (e.code === 'KeyV') cycleCamera(e.shiftKey ? -1 : 1);
+    else if (e.code === 'KeyH') document.body.classList.toggle('hud-minimized');
+    else if (e.code === 'KeyN') { audioSystem.setEnabled(!audioSystem.enabled); ui?.toast(audioSystem.enabled ? 'Sound on' : 'Sound off'); }
+    else if (e.code === 'KeyB') audioSystem.honk(controllerManager.getActiveEntity());
   });
 
   window.addEventListener('resize', () => {
     cameraSystem.onResize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(screenPixels());
     renderer.setSize(window.innerWidth, window.innerHeight);
     placeModeIndicator();
     if (mapSystem.isFullMapOpen) {
@@ -606,18 +421,82 @@ async function initApp() {
     }
   });
 
-  // Initialize the UI and chase camera around the restored player, or the default taxi on a first visit.
+  // Start behind the restored player, or the car downtown on a first visit.
   selectMode(controllerManager.activeMode);
   selectCamera('chase', true);
-  selectTime('golden');
-  // the web fonts change the buttons' widths once they arrive
-  if (document.fonts) document.fonts.ready.then(placeModeIndicator);
+  setWeather(settings); // the season and sky from last time, lit once with the time of day
+  selectTime('golden', weather.season !== 'summer' || weather.sky !== 'clear');
   markInit('ui');
+
+  // What the game and its screens can do to the city
+  const app = {
+    DEBUG, LOW_POWER, settings, controllerManager, cameraSystem, trafficSystem, lightingSystem, audioSystem, mapSystem, city, touchControls, gamepadControls,
+    CAMERA_PRESETS, TELEPORT_LOCATIONS, getLocationLabel, factOf, placesForget: () => places.known.clear(), selectMode, selectCamera, selectTime, selectWeather, teleportTo, placeAt, chooseQuality,
+    weather: () => weather,
+    canvas: renderer.domElement, markers,
+    surfaceY: city.walkY,
+    get quality() { return LEVELS[quality].id; },
+    saveSettings: () => saveSettings(settings),
+    /** The player, as the game sees them */
+    player() {
+      const e = controllerManager.getActiveEntity(), p = e.position, mode = controllerManager.activeMode, h = e.heading;
+      return { x: p.x, y: p.y, z: p.z, heading: h, speed: e.speed || 0, mode, side: mode === 'car' ? (e.vx || 0) * Math.cos(h) - (e.vz || 0) * Math.sin(h) : 0,
+        air: mode === 'car' ? (e.air ?? p.y - city.walkY(p.x, p.z, p.y + 0.5)) : 0 };
+    },
+    traffic: () => trafficSystem.cars || [],
+    /** Jobs are done in the car: brought to where you are if you're on foot, on the bike or in the air */
+    drive() {
+      if (controllerManager.activeMode === 'car') return;
+      const { x, z, heading } = app.player();
+      selectMode('car');
+      teleportTo(x, z, heading);
+    },
+    /** Go somewhere across town: once it's there to stand on, and behind a short fade */
+    async travel(to, exact = true) {
+      await ui?.fade(true);
+      city.prefetch(to.x, to.z);
+      await Promise.race([city.whenReady(to.x, to.z, 500, 250), new Promise((r) => setTimeout(r, 12000))]);
+      if (exact) placeAt(to); else teleportTo(to.x, to.z, to.heading);
+      ui?.fade(false);
+    },
+    snap: null // set to a function: called with the next frame's picture
+  };
+  // js/mpls-vehicles.js: the garage's cars, once there are any
+  let garage = [];
+  app.vehicles = () => garage;
+  app.setVehicle = (id, color) => controllerManager.setVehicle?.(id, color);
+
+  /** The game, after the first frame is on the screen */
+  async function startGame() {
+    const json = (url) => fetch(url).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    const [{ createNav }, { createGame }, { createUI }, { createSounds }, vehicles, search, streetNames, shops, graph] = await Promise.all([
+      import('./mpls-nav.js'), import('./mpls-game.js'), import('./mpls-ui.js'), import('./mpls-sounds.js'), import('./mpls-vehicles.js').catch(() => null),
+      json('./city/search.json'), json('./data/street-names.json'), json('./data/shops.json'), json('./data/roads.json')]);
+    garage = Array.isArray(vehicles?.VEHICLES) ? vehicles.VEHICLES : [];
+    const nav = createNav(graph, streetNames), sound = createSounds(audioSystem);
+    places.settle(nav);
+    markers.ready();
+    game = createGame({ app, nav, search: search || { st: [], pl: [] }, shops, save: saved, markers, places, sound });
+    if (saved.car && !game.useCar(saved.car, saved.color)) saved.car = null;
+    app.game = game; app.nav = nav; app.sound = sound; app.search = search;
+    // Knocks go to the sound and to the game: the one listener there's room for tells both
+    const heard = audioSystem.onCollision;
+    const onHit = (e) => {
+      heard(e);
+      const car = controllerManager.getActiveEntity();
+      if (e.a === car || e.b === car) game.hit(e.kind, e.speed);
+    };
+    for (const system of [controllerManager, trafficSystem]) system.setCollisionListener?.(onHit);
+    mapSystem.setGame(game, nav, search);
+    ui = createUI(app, game);
+    if (window.__mpls) Object.assign(window.__mpls, { game, ui, nav, app });
+    ui.begin();
+  }
 
   // The loading screen stays up while the shaders compile (precompileShaders() & the warm-up frame, see the loop) and
   // until the first frame is on screen
   if (loadingStatus) {
-    loadingStatus.textContent = 'Compiling Shaders & Render Pipelines...';
+    loadingStatus.textContent = 'Turning on the lights';
   }
 
   // Compile shaders behind the loading screen. Overlapping compileAsync() jobs keep compilation moving
@@ -684,7 +563,7 @@ async function initApp() {
         for (const object of job) await compile(object);
         done++;
         if (loadingStatus) {
-          loadingStatus.textContent = `Compiling Shaders & Render Pipelines... ${Math.round((done / jobs.length) * 100)}%`;
+          loadingStatus.textContent = `Turning on the lights, ${Math.round((done / jobs.length) * 100)}%`;
         }
         setLoadingProgress(done / jobs.length);
       }
@@ -699,7 +578,7 @@ async function initApp() {
   markInit('compile');
 
   // Test hook (#debug): the city, the controllers and the camera, for scripted checks
-  if (location.hash === '#debug') {
+  if (DEBUG) {
     window.__mpls = { THREE, scene, renderer, city, controllerManager, cameraSystem, trafficSystem, transit, audioSystem, mapSystem, lightingSystem, weather, selectMode, selectTime, selectWeather, teleportTo };
   }
 
@@ -719,29 +598,43 @@ async function initApp() {
     if (e.vx !== undefined) e.vx = e.vz = 0;
   }
 
-  // 6. Animation Loop
+  /** On a circuit's grid until the count is done */
+  function holdStill() {
+    const e = controllerManager.getActiveEntity();
+    e.speed = 0;
+    if (e.vx !== undefined) e.vx = e.vz = 0;
+    if (e.angularVel !== undefined) e.angularVel = 0;
+  }
+
+  // 7. Animation Loop
   let lastTime = performance.now();
   let elapsed = 0;
-  let frameCount = 0;
-  let fpsTimer = 0;
   let nextPlayerSave = 0;
   let warmedUp = false; // see the first frame below
-
-  if (elFps) elFps.textContent = '60';
 
   renderer.setAnimationLoop((now) => {
     const rawDt = (now - lastTime) * 0.001;
     lastTime = now;
-    const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
+    const frameDt = Math.min(Math.max(rawDt, 0.001), 0.05);
+    // [Mpls] Behind a menu the city slows to a stop (ui.pace 1 to 0), but the camera and the map go on
+    const pace = ui ? ui.tick(frameDt, rawDt) : 1, dt = Math.max(1e-4, frameDt * pace);
     elapsed += dt;
+    const level = document.hidden ? null : autoQuality?.frame(rawDt);
+    if (level !== null && level !== undefined) setQuality(level);
 
     // Update 3rd-person controllers, camera, signals, traffic & vehicle collisions, building LODs, and dynamic shadow focus
-    gamepadControls.update(dt);
-    controllerManager.gripScale = weather.grip; // (vehicle-drive.js, vehicle-effects.js)
-    controllerManager.road = weather.season === 'winter' ? 'snow' : weather.sky === 'wet' ? 'wet' : 'dry';
-    controllerManager.update(dt, elapsed);
-    keepDry();
-    cameraSystem.update(dt, elapsed);
+    gamepadControls.update(frameDt);
+    if (ui?.blocking || game?.held) {
+      controllerManager.resetInput();
+      if (game?.held) holdStill();
+    }
+    if (pace > 0.001) {
+      controllerManager.update(dt, elapsed);
+      keepDry();
+      game?.update(dt);
+    }
+    cameraSystem.update(frameDt, elapsed);
+    ui?.camera?.(cameraSystem, frameDt);
     trafficSystem.update(
       dt,
       elapsed,
@@ -758,7 +651,6 @@ async function initApp() {
     city.update(dt, cameraSystem.camera, controllerManager.getActiveEntity().position);
     streetDetails.update(elapsed);
     transit.update(elapsed, lightingSystem.activePresetId);
-    places.update(controllerManager.getActiveEntity().position);
     lightingSystem.update(cameraSystem.currentPos);
     weather.update(cameraSystem.camera);
     mapSystem.update();
@@ -785,6 +677,8 @@ async function initApp() {
       markInit('warmup');
     }
     renderPipeline.render();
+    if (app.snap) { app.snap(renderer.domElement); app.snap = null; }
+    ui?.draw(frameDt);
     if (!warmedUp) {
       warmedUp = true;
       markInit('firstFrame');
@@ -798,33 +692,9 @@ async function initApp() {
         if (loadingOverlay) loadingOverlay.classList.add('hidden');
         audioSystem.ready = true;
         setLoadingProgress(1);
+        if (NO_TITLE) document.getElementById('title-screen')?.remove();
+        startGame().catch((e) => { console.error('[game]', e); document.getElementById('title-screen')?.remove(); });
       });
-    }
-
-    // Telemetry uses wall time, not the clamped simulation step, so slow frames and high-refresh displays report
-    // their actual frame rate (updates DOM every 250ms).
-    frameCount++;
-    fpsTimer += Math.max(0, rawDt);
-    if (fpsTimer >= 0.25) {
-      const currentFps = Math.round(frameCount / fpsTimer);
-      frameCount = 0;
-      fpsTimer = 0;
-
-      const activeEnt = controllerManager.getActiveEntity();
-      const mode = controllerManager.activeMode;
-      const mph = Math.round(Math.abs(activeEnt.speed) * 2.237);
-      const altFt = Math.max(0, Math.round(activeEnt.position.y * 3.281));
-
-      if (elFps) {
-        elFps.textContent = String(currentFps);
-        elFps.className = currentFps >= 50 ? 'fps-ok' : currentFps >= 30 ? 'fps-warn' : 'fps-bad';
-      }
-      if (elSpeed) elSpeed.textContent = String(mph);
-      if (elSpeedMeter) elSpeedMeter.style.transform = `scaleX(${Math.min(1, mph / (topSpeedMph[mode] || 80))})`;
-      if (elAltitude) elAltitude.textContent = altFt.toLocaleString('en-US');
-      // The street corner of the player on the follow cameras, of the camera itself on the scenic ones
-      const where = cameraSystem.getActivePreset().category === 'follow' ? activeEnt.position : cameraSystem.currentPos;
-      renderLocation(getLocationLabel(where.x, where.z));
     }
   });
 }

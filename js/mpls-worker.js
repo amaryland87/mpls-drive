@@ -67,15 +67,13 @@ function readSurface(bitmap, wet) {
   return surface;
 }
 
-// The tile as the maps draw it (mpls-map.js), in Slop New York's graphite palette: footprints, then paths, local
-// streets, main streets and freeways, MAP_PX pixels across the tile, drawn once here rather than on every redraw.
+// What the maps lay over their own ground (mpls-map.js draws the land, the water and the streets): footprints and paths,
+// MAP_PX pixels across the tile, clear between, drawn once here rather than on every redraw.
 const MAP_PX = 768;
-const MAPC = { land: '#151a20', buildings: '#262c35', path: '#24302a', local: '#323a45', main: '#3a434f', highway: '#b27a35' };
+const MAPC = { buildings: '#20394a', path: '#2b5145' };
 function mapImage(map, x0, z0, tile) {
   const c = new OffscreenCanvas(MAP_PX, MAP_PX), g = c.getContext('2d');
   const k = MAP_PX / tile;
-  g.fillStyle = MAPC.land;
-  g.fillRect(0, 0, MAP_PX, MAP_PX);
   g.setTransform(k, 0, 0, k, -x0 * k, -z0 * k);
   const S = map.shapes;
   g.beginPath();
@@ -88,18 +86,15 @@ function mapImage(map, x0, z0, tile) {
   g.fill();
   g.lineCap = g.lineJoin = 'round';
   const R = map.roads;
-  for (const [cls, col] of [['path', MAPC.path], ['local', MAPC.local], ['main', MAPC.main], ['highway', MAPC.highway]]) {
-    g.strokeStyle = col;
-    for (let i = 0; i < R.length;) {
-      const kind = ROAD_KINDS[R[i]], w = R[i + 1], n = R[i + 2];
-      i += 3;
-      const which = kind === 'path' ? 'path' : /^(motorway|trunk)/.test(kind) ? 'highway' : /^(primary|secondary)/.test(kind) ? 'main' : 'local';
-      if (which !== cls) { i += n * 2; continue; }
-      g.beginPath();
-      for (let e = 0; e < n; e++, i += 2) (e ? g.lineTo : g.moveTo).call(g, R[i], R[i + 1]);
-      g.lineWidth = Math.max(kind === 'path' ? 1.5 : w, 2.4 / k);
-      g.stroke();
-    }
+  g.strokeStyle = MAPC.path;
+  for (let i = 0; i < R.length;) {
+    const kind = ROAD_KINDS[R[i]], n = R[i + 2];
+    i += 3;
+    if (kind !== 'path') { i += n * 2; continue; }
+    g.beginPath();
+    for (let e = 0; e < n; e++, i += 2) (e ? g.lineTo : g.moveTo).call(g, R[i], R[i + 1]);
+    g.lineWidth = Math.max(1.5, 2.4 / k);
+    g.stroke();
   }
   return c.transferToImageBitmap();
 }

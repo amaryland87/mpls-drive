@@ -287,6 +287,13 @@ class LightingSystem {
     this.bakeEnvironmentMap();
   }
 
+  /** [Mpls] The shadow maps' size (js/mpls-quality.js), never over what start-up chose; the map is remade on the next frame */
+  setShadowQuality(tile) {
+    this.shadowTile ??= this.sunLight.shadow.mapSize.x;
+    const size = Math.min(tile, this.shadowTile);
+    this.sunLight.shadow.mapSize.set(size, size);
+  }
+
   /**
    * [Mpls] The weather (mpls-weather.js), over whichever time of day it is: { winter, cloud, wet, haze }, each 0 to 1 but
    * winter (a low sun, and light coming up off the snow). It shows at the next applyPreset(id, true).

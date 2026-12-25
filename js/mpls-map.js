@@ -1,29 +1,30 @@
-import { NYC_LANDMARKS, MAP as BOUNDS, ISLAND_BOUNDS, getLocationLabel, isTypingInField, ROADS } from './city-config.js';
+import { NYC_LANDMARKS, MAP as BOUNDS, ISLAND_BOUNDS, getLocationLabel, isTypingInField, shortName } from './city-config.js';
+import { COLORS } from './mpls-missions.js';
 
-// The radar and the full-screen map, after Slop New York's nyc-map.js: the same controls ([M], drag to pan, wheel or
-// buttons to zoom, click to teleport, search) and the same graphite look. Minneapolis's own map is drawn from the
-// city's loaded tiles (mpls-city.js: their streets and footprints) over the whole map's overview image, dimmed.
-// World frame: 1 unit = 1 m, x east, z south. Both maps face true north.
+// The radar and the full-screen map ([M]: drag to pan, wheel or buttons to zoom, search, and a click sets a pin to route
+// or jump to). The map is drawn from the city's loaded tiles (mpls-city.js: their streets and footprints) over the whole
+// map's overview image, dimmed, with street names, the route and the jobs from the game (js/mpls-game.js, setGame).
+// World frame: 1 unit = 1 m, x east, z south. The full map faces north; the radar turns with the player, or doesn't.
 
 const MIN_ZOOM = 0.04; // full map, pixels per metre: the whole of the map
 const MAX_ZOOM = 3.0; // single lots
 const RADAR_SCALE = 0.32; // radar pixels per metre on the ground (zooms out with altitude)
 
-// Map palette, as Slop New York's (in step with css/style.css)
+// In step with css/style.css; the buildings and paths on it are mpls-worker.js's (MAPC)
 const MAP = {
-  water: '#0a1118',
-  land: '#151a20',
-  streets: '#3a434f',
-  local: '#323a45',
-  path: '#24302a',
-  highway: '#b27a35',
-  buildings: '#262c35',
-  buildingEdge: '#171b21',
-  route: '#ffc21a',
-  search: '#5fd0ff',
-  halo: 'rgba(8, 11, 15, 0.9)'
+  water: '#0f4a68',
+  land: '#0f2230',
+  park: '#143a35',
+  local: '#33505f',
+  main: '#4d6d7e',
+  highway: '#93703d',
+  route: '#4fd0f5',
+  pin: '#7be0b0',
+  search: '#ffbe55',
+  halo: 'rgba(5, 16, 24, 0.9)'
 };
-const FONT = 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+const FONT = 'Overpass, "Highway Gothic", Inter, "Segoe UI", sans-serif';
+const JOB = { ride: COLORS.ride, delivery: COLORS.delivery, race: COLORS.race };
 
 class MapView {
   constructor(cx, cz, s, w, h, dpr = 1) {
@@ -75,45 +76,95 @@ function drawPlayerArrow(ctx, tipY, halfWidth, tailY) {
   ctx.fill();
 }
 
-// Route from the player to the waypoint, as the crow flies: taxi yellow on a dark casing
-function drawRoute(ctx, x0, y0, x1, y1, width) {
-  ctx.lineJoin = 'round';
-  ctx.lineCap = 'round';
+/** The way along the streets, from `from` metres on (toX, toY: world to canvas). Without one yet, a dotted line as the crow flies. */
+function drawRoute(ctx, route, from, px, pz, goal, toX, toY, width) {
+  ctx.lineJoin = ctx.lineCap = 'round';
   ctx.beginPath();
-  ctx.moveTo(x0, y0);
-  ctx.lineTo(x1, y1);
+  ctx.moveTo(toX(px, pz), toY(px, pz));
+  if (route) {
+    const { pts, cum } = route;
+    let lx = Infinity, ly = Infinity;
+    for (let i = 0; i < cum.length; i++) {
+      if (cum[i] <= from) continue;
+      const x = toX(pts[i * 2], pts[i * 2 + 1]), y = toY(pts[i * 2], pts[i * 2 + 1]);
+      if (i < cum.length - 1 && Math.abs(x - lx) + Math.abs(y - ly) < 2) continue;
+      ctx.lineTo(lx = x, ly = y);
+    }
+  } else if (goal) {
+    ctx.lineTo(toX(goal.x, goal.z), toY(goal.x, goal.z));
+    ctx.setLineDash([2, width * 2.4]);
+  } else return;
   ctx.strokeStyle = MAP.halo;
   ctx.lineWidth = width + 3;
   ctx.stroke();
   ctx.strokeStyle = MAP.route;
   ctx.lineWidth = width;
   ctx.stroke();
+  ctx.setLineDash([]);
 }
 
-// Waypoint: a taxi-yellow target
-function drawWaypoint(ctx, x, y, r) {
-  ctx.fillStyle = MAP.halo;
-  ctx.beginPath();
-  ctx.arc(x, y, r + 2, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = MAP.route;
-  ctx.beginPath();
-  ctx.arc(x, y, r, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = MAP.halo;
-  ctx.beginPath();
-  ctx.arc(x, y, r * 0.38, 0, Math.PI * 2);
-  ctx.fill();
+// Where you're going: a ring round a dot
+function drawGoal(ctx, x, y, r, color = MAP.pin) {
+  for (const [rad, c] of [[r + 2.5, MAP.halo], [r, color], [r * 0.62, MAP.halo], [r * 0.36, color]]) {
+    ctx.fillStyle = c;
+    ctx.beginPath();
+    ctx.arc(x, y, rad, 0, Math.PI * 2);
+    ctx.fill();
+  }
 }
+// Where a job starts: a small square plate, so it reads apart from the round places without its colour
+function drawJob(ctx, x, y, r, color) {
+  ctx.fillStyle = MAP.halo;
+  ctx.fillRect(x - r - 1.5, y - r - 1.5, r * 2 + 3, r * 2 + 3);
+  ctx.fillStyle = color;
+  ctx.fillRect(x - r, y - r, r * 2, r * 2);
+}
+function drawPlace(ctx, x, y, r, found) {
+  ctx.fillStyle = MAP.halo;
+  ctx.beginPath();
+  ctx.arc(x, y, r + 1.8, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(x, y, found ? r : r - 0.6, 0, Math.PI * 2);
+  ctx.strokeStyle = ctx.fillStyle = '#ffffff';
+  ctx.lineWidth = 1.4;
+  if (found) ctx.fill(); else ctx.stroke();
+}
+/** Text along a street, right way up, on a dark edge */
+function streetName(ctx, name, x, y, angle, size, alpha = 1) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  ctx.font = `600 ${size}px ${FONT}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.lineJoin = 'round';
+  ctx.globalAlpha = alpha;
+  ctx.strokeStyle = MAP.halo;
+  ctx.lineWidth = 3.2;
+  ctx.strokeText(name, 0, 1);
+  ctx.fillStyle = '#dfeaf0';
+  ctx.fillText(name, 0, 1);
+  ctx.restore();
+}
+const upright = (a) => { a -= Math.round(a / Math.PI) * Math.PI; return a; };
 
 class MplsMapSystem {
-  constructor({ controllerManager, cameraSystem, city, onTeleport, onToggle }) {
+  constructor({ controllerManager, cameraSystem, city, onToggle }) {
     this.controllerManager = controllerManager;
     this.cameraSystem = cameraSystem;
     this.city = city;
     this.trafficSystem = null;
-    this.onTeleport = onTeleport;
     this.onToggle = onToggle;
+    this.game = null;      // js/mpls-game.js, once it's loaded: its route, goal and jobs
+    this.nav = null;
+    this.index = null;     // city/search.json
+    this.turns = true;     // the radar turns with the player (settings)
+    this.blocked = null;   // () => is a menu up?
+    this.elNorth = document.getElementById('radar-north');
+    this.elRoute = document.getElementById('map-route');
+    this.elJump = document.getElementById('map-jump');
+    this.elCounts = document.getElementById('fullmap-counts');
 
     this.miniCanvas = document.getElementById('minimap-canvas');
     this.miniCtx = this.miniCanvas ? this.miniCanvas.getContext('2d') : null;
@@ -139,20 +190,24 @@ class MplsMapSystem {
     this.panPointerId = null;
     this.panStart = { x: 0, y: 0, cx: 0, cz: 0 };
     this.dragMoved = false;
-    this.searchHit = null;
-    this.waypoint = null;
+    this.pin = null; // picked on the map, not yet the way to go
 
-    // The whole map, small (city/overview.jpg), for where no tile is loaded
-    // dimmed to the graphite palette once, when it arrives (a filter on every redraw is far too slow)
+    // The ground under it all is the map's overview (city/overview.jpg), its colours read once as water, park or land
     this.overview = null;
+    this.streets = null; // [Path2D by class] by square kilometre, from the street graph
     const img = new Image();
     img.onload = () => {
-      const c = document.createElement('canvas');
-      c.width = img.naturalWidth;
-      c.height = img.naturalHeight;
-      const g = c.getContext('2d');
-      g.filter = 'grayscale(0.55) brightness(0.32) contrast(1.15)';
+      const c = document.createElement('canvas'), w = c.width = img.naturalWidth, h = c.height = img.naturalHeight;
+      const g = c.getContext('2d', { willReadFrequently: true });
       g.drawImage(img, 0, 0);
+      const data = g.getImageData(0, 0, w, h), px = new Uint32Array(data.data.buffer), rgb = data.data;
+      const ink = (hex) => { const v = parseInt(hex.slice(1), 16); return 0xff000000 | (v & 255) << 16 | (v & 0xff00) | v >> 16; };
+      const water = ink(MAP.water), park = ink(MAP.park), land = ink(MAP.land);
+      for (let i = 0, k = 0; i < px.length; i++, k += 4) {
+        const r = rgb[k], gr = rgb[k + 1], b = rgb[k + 2];
+        px[i] = b > r + 45 && b > gr + 12 ? water : gr > r + 34 && gr > b + 60 ? park : land;
+      }
+      g.putImageData(data, 0, 0);
       this.overview = c;
       this.fullStaticKey = '';
       this.miniCache = null;
@@ -195,11 +250,25 @@ class MplsMapSystem {
     }
     if (fullMapBtn) fullMapBtn.addEventListener('click', () => { this.fitAll(); this.renderFullMap(); });
     if (this.elSearchInput) this.elSearchInput.addEventListener('input', () => this.search(this.elSearchInput.value));
+    this.elSearchInput?.addEventListener('keydown', (e) => { if (e.code === 'Enter' && this.pin) this.elRoute?.focus(); });
+    this.elRoute?.addEventListener('click', () => {
+      if (!this.pin) return;
+      this.setPin(this.pin);
+      this.toggleFullMap(false);
+    });
+    this.elJump?.addEventListener('click', () => {
+      const to = this.pin;
+      if (!to || this.game?.mission) return;
+      this.pin = null;
+      this.toggleFullMap(false);
+      this.travel?.(to);
+    });
 
     window.addEventListener('keydown', (e) => {
       if (e.code === 'Escape' && this.isFullMapOpen) {
         this.toggleFullMap(false);
-      } else if (e.code === 'KeyM' && !isTypingInField(e)) {
+        e.stopImmediatePropagation(); // or the menu would come up behind it
+      } else if (e.code === 'KeyM' && !e.repeat && !isTypingInField(e) && !e.ctrlKey && !e.metaKey && !this.blocked?.()) {
         this.toggleFullMap(!this.isFullMapOpen);
       }
     });
@@ -237,7 +306,7 @@ class MplsMapSystem {
       }
       if (mx >= 0 && mx <= rect.width && my >= 0 && my <= rect.height && this.elHoverInfo) {
         const p = this.screenToWorld(mx, my, rect.width, rect.height);
-        this.elHoverInfo.textContent = `${getLocationLabel(p.x, p.z)} · Click to teleport here`;
+        if (!this.pin) this.elHoverInfo.textContent = this.nameAt(p.x, p.z);
       }
     });
     this.fullCanvas.addEventListener('pointerup', (e) => {
@@ -250,9 +319,10 @@ class MplsMapSystem {
       const my = e.clientY - rect.top;
       if (mx < 0 || mx > rect.width || my < 0 || my > rect.height) return;
       const p = this.clampToMap(this.screenToWorld(mx, my, rect.width, rect.height));
-      this.waypoint = { x: p.x, z: p.z, name: getLocationLabel(p.x, p.z) };
-      if (this.onTeleport) this.onTeleport(p.x, p.z);
-      this.renderFullMap();
+      // On a pin or a place already there, that one; otherwise the street under the pointer
+      const near = (list, r) => list.reduce((b, q) => { const d = Math.hypot(q.x - p.x, q.z - p.z) * this.viewZoom; return d < b[1] ? [q, d] : b; }, [null, r])[0];
+      const lm = near(NYC_LANDMARKS, 14), job = !lm && this.viewZoom > 0.12 && near(this.game?.stands || [], 12);
+      this.choose(lm ? { x: lm.x, z: lm.z, name: lm.name } : job ? { x: job.x, z: job.z, name: job.label } : { x: p.x, z: p.z, name: this.nameAt(p.x, p.z) });
     });
     for (const type of ['pointercancel', 'lostpointercapture']) {
       this.fullCanvas.addEventListener(type, (e) => {
@@ -277,44 +347,66 @@ class MplsMapSystem {
     }, { passive: false });
   }
 
-  /** Search the places to find, then the street names seen so far: frames the first that matches. */
-  search(text) {
-    const q = String(text || '').trim().toLowerCase();
-    this.searchHit = null;
-    if (q) {
-      const lm = NYC_LANDMARKS.find((l) => l.name.toLowerCase().includes(q) || l.short.toLowerCase().includes(q));
-      if (lm) {
-        this.searchHit = { x: lm.x, z: lm.z, name: lm.name };
-      } else {
-        const road = ROADS.find((r) => r.name.toLowerCase().includes(q));
-        const at = road && this.findStreet(road.name);
-        if (at) this.searchHit = { ...at, name: road.name };
-      }
-      if (this.searchHit) {
-        this.viewCenterX = this.searchHit.x;
-        this.viewCenterZ = this.searchHit.z;
-        this.viewZoom = Math.max(this.viewZoom, 0.6);
-      }
-    }
+  /** The game, its routes and the city's index, once they've loaded */
+  setGame(game, nav, index) {
+    this.game = game;
+    this.nav = nav;
+    this.index = index;
+    this.layStreets(nav);
     this.fullStaticKey = '';
+    this.miniCache = null;
+  }
+
+  /** What's at a point, for a line of text: the corner if its tile is loaded, or else the street */
+  nameAt(x, z) {
+    const label = getLocationLabel(x, z).replace(' · ', ', ');
+    if (label !== 'Minneapolis') return label;
+    const n = this.nav?.nearest(x, z, { r: 120 })?.name;
+    return n ? shortName(n) : 'Minneapolis';
+  }
+
+  /** Pick a spot on the map: its name, and the buttons to route or jump there */
+  choose(pin) {
+    this.pin = pin;
+    const busy = !!this.game?.mission;
+    if (this.elHoverInfo) this.elHoverInfo.textContent = pin ? pin.name : busy ? 'Your route is set by the job' : `${matchMedia('(any-pointer: coarse)').matches ? 'Tap' : 'Click'} the map to set a pin`;
+    if (this.elRoute) this.elRoute.hidden = !pin || busy;
+    if (this.elJump) this.elJump.hidden = !pin || busy;
     this.renderFullMap();
   }
 
-  // The loaded corner nearest the player that carries a street name
-  findStreet(name) {
-    const p = this.controllerManager.getActiveEntity().position;
-    let best = null, bd = Infinity;
-    for (const t of this.city.ready) {
-      if (!t.corners) continue;
-      const names = t.streetNames.map((n) => n && n.toLowerCase());
-      for (let k = 0; k < t.corners.length; k += 6) {
-        const a = names[t.corners[k + 3]], b = names[t.corners[k + 5]];
-        if (!a?.startsWith(name.toLowerCase().split(' ')[0]) && !b?.startsWith(name.toLowerCase().split(' ')[0])) continue;
-        const x = t.corners[k] / 10, z = t.corners[k + 1] / 10, d = Math.hypot(x - p.x, z - p.z);
-        if (d < bd) { bd = d; best = { x, z }; }
+  /** Make somewhere the way to go */
+  setPin(p) {
+    this.pin = null;
+    this.game?.setWaypoint(p);
+  }
+
+  /** Finds a place, an address or a street: frames the first that matches, ready to route to */
+  search(value) {
+    const q = String(value || '').trim(), words = shortName(q.replace(/\b\w/g, (c) => c.toUpperCase())).toLowerCase(), low = q.toLowerCase();
+    let hit = null;
+    if (low.length > 1) {
+      const lm = NYC_LANDMARKS.find((l) => l.name.toLowerCase().includes(low) || l.short.toLowerCase().includes(low));
+      if (lm) hit = { x: lm.x, z: lm.z, name: lm.name };
+      const { st = [], pl = [] } = this.index || {}, no = words.match(/^(\d+)\s+(.{2,})$/);
+      if (!hit && no) { // 3500 Nicollet Ave: the nearest number on record
+        const want = Number(no[1]);
+        let bd = 60;
+        for (const [name, nums] of st) {
+          if (!shortName(name).toLowerCase().startsWith(no[2])) continue;
+          for (let k = 0; k < nums.length; k += 4) { const d = Math.abs(nums[k] - want); if (d < bd) { bd = d; hit = { x: nums[k + 1], z: nums[k + 2], name: `${nums[k]} ${shortName(name)}` }; } }
+        }
       }
+      if (!hit) { const p = pl.find((r) => r[0].toLowerCase().startsWith(low)) || (low.length > 2 && pl.find((r) => r[0].toLowerCase().includes(low))); if (p) hit = { x: p[1], z: p[2], name: p[0] }; }
+      if (!hit) { const s = st.find((r) => shortName(r[0]).toLowerCase().startsWith(words)); if (s?.[2]) hit = { x: s[2][0], z: s[2][1], name: shortName(s[0]) }; }
     }
-    return best;
+    if (hit) {
+      this.viewCenterX = hit.x;
+      this.viewCenterZ = hit.z;
+      this.viewZoom = Math.max(this.viewZoom, 0.6);
+    }
+    this.choose(hit);
+    if (!hit && low.length > 1 && this.elHoverInfo) this.elHoverInfo.textContent = 'Nothing by that name';
   }
 
   cancelPan() {
@@ -332,10 +424,9 @@ class MplsMapSystem {
     if (!this.modal) return;
     this.modal.classList.toggle('hidden', !this.isFullMapOpen);
     if (this.isFullMapOpen) {
-      // the HUD's popovers live in the top layer, above the map
-      for (const pop of document.querySelectorAll('.popover[popover]')) {
-        if (typeof pop.hidePopover === 'function' && pop.matches(':popover-open')) pop.hidePopover();
-      }
+      if (this.elSearchInput) this.elSearchInput.value = '';
+      this.choose(null);
+      if (this.elCounts && this.game) this.elCounts.textContent = `${this.game.save.found.length} of ${NYC_LANDMARKS.length} places found`;
       const ent = this.controllerManager.getActiveEntity();
       this.viewCenterX = ent.position.x;
       this.viewCenterZ = ent.position.z;
@@ -381,18 +472,42 @@ class MplsMapSystem {
     return { x: Math.max(B.minX + 25, Math.min(B.maxX - 25, p.x)), z: Math.max(B.minZ + 25, Math.min(B.maxZ - 25, p.z)) };
   }
 
-  /** The ground of view v: the overview image dimmed, then every loaded tile's footprints and streets over it */
+  /** The ground of view v: land, parks and water, every loaded tile's footprints and paths, and the streets over them */
   drawWorld(ctx, v) {
     v.world(ctx);
-    ctx.fillStyle = MAP.water;
+    ctx.fillStyle = MAP.land;
     ctx.fillRect(v.minX, v.minZ, v.maxX - v.minX, v.maxZ - v.minZ);
+    ctx.imageSmoothingQuality = 'high';
     if (this.overview) ctx.drawImage(this.overview, BOUNDS.x0, BOUNDS.z0, BOUNDS.x1 - BOUNDS.x0, BOUNDS.z1 - BOUNDS.z0);
-    // every loaded tile's own map (mpls-worker.js draws it): footprints and streets
     const T = this.city.MAP.tile;
-    for (const t of this.city.ready) {
+    if (v.s > 0.09) for (const t of this.city.ready) {
       if (!t.mapImage || t.x0 > v.maxX || t.x0 + T < v.minX || t.z0 > v.maxZ || t.z0 + T < v.minZ) continue;
       ctx.drawImage(t.mapImage, t.x0, t.z0, T, T);
     }
+    ctx.lineCap = ctx.lineJoin = 'round';
+    // As wide as they are, but never too thin to see; the back streets only once they'd be more than a haze
+    for (const [cls, wide, thin] of [['local', 9, 0.8], ['main', 15, 1.5], ['highway', 17, 2]]) {
+      if (cls === 'local' && v.s < 0.075) continue;
+      ctx.strokeStyle = MAP[cls];
+      ctx.lineWidth = Math.max(wide, thin / v.s);
+      for (const q of this.streets || []) if (q[cls] && q.x0 < v.maxX && q.x1 > v.minX && q.z0 < v.maxZ && q.z1 > v.minZ) ctx.stroke(q[cls]);
+    }
+  }
+
+  /** The street graph as paths to stroke, a square kilometre at a time */
+  layStreets(nav) {
+    const cells = new Map(), kinds = { primary: 'main', secondary: 'main', tertiary: 'main', primary_link: 'main', secondary_link: 'main', motorway: 'highway', trunk: 'highway', motorway_link: 'highway', trunk_link: 'highway' };
+    for (let li = 0; li < nav.count; li++) {
+      const P = nav.line(li), cls = kinds[nav.kind(li)] || 'local', key = `${Math.floor(P[0] / 1000)},${Math.floor(P[1] / 1000)}`;
+      let q = cells.get(key);
+      if (!q) cells.set(key, q = { x0: Infinity, x1: -Infinity, z0: Infinity, z1: -Infinity });
+      const path = q[cls] ??= new Path2D();
+      for (let i = 0; i < P.length; i += 2) {
+        if (i) path.lineTo(P[i], P[i + 1]); else path.moveTo(P[i], P[i + 1]);
+        q.x0 = Math.min(q.x0, P[i]); q.x1 = Math.max(q.x1, P[i]); q.z0 = Math.min(q.z0, P[i + 1]); q.z1 = Math.max(q.z1, P[i + 1]);
+      }
+    }
+    this.streets = [...cells.values()];
   }
 
   update() {
@@ -421,99 +536,113 @@ class MplsMapSystem {
     const ent = this.controllerManager.getActiveEntity();
     const px = ent.position.x;
     const pz = ent.position.z;
-    // Ground-level radar shows ~800 m of the city; it zooms out as the camera climbs (helicopter)
+    // On the ground the radar shows the few blocks round you, and further ahead the faster you go; higher up, more
     const above = ent.position.y - this.city.groundH(px, pz);
-    const target = Math.max(0.05, RADAR_SCALE / (1 + Math.max(0, above - 25) / 180));
-    this.miniScale += (target - this.miniScale) * 0.08;
+    const target = Math.max(0.05, RADAR_SCALE / (1 + Math.min(1, Math.abs(ent.speed || 0) / 34) * 0.5) / (1 + Math.max(0, above - 25) / 180));
+    this.miniScale += (target - this.miniScale) * 0.05;
     const scale = this.miniScale;
+    // Turned so that ahead is up, with the player low in the frame; or north up, with them in the middle
+    const turn = this.turns ? ent.heading - Math.PI : 0, low = this.turns ? h * 0.16 : 0;
+    const reach = Math.hypot(w / 2, h / 2 + low);
 
-    // The ground comes from a cached render twice the radar's size, redrawn when the player nears its edge, the zoom
-    // drifts or more tiles arrive
+    // The ground comes from a cached render over twice the radar's size, redrawn when the player nears its edge, the
+    // zoom drifts or more tiles arrive
     let c = this.miniCache;
-    const n = this.city.ready.length;
-    if (!c || c.tiles !== n || Math.abs(scale / c.s - 1) > 0.12 ||
-      Math.abs(px - c.cx) > w / c.s - w / (2 * scale) - 8 / scale ||
-      Math.abs(pz - c.cz) > h / c.s - h / (2 * scale) - 8 / scale) {
-      if (!c) {
-        c = this.miniCache = { canvas: document.createElement('canvas') };
-        c.canvas.width = bw * 2;
-        c.canvas.height = bh * 2;
+    const n = this.city.ready.length, S = Math.ceil(reach * 3);
+    if (!c || c.tiles !== n || c.S !== S || Math.abs(scale / c.s - 1) > 0.16 || Math.hypot(px - c.cx, pz - c.cz) > S / 2 / c.s - reach / scale - 4) {
+      if (!c || c.S !== S) {
+        c = this.miniCache = { canvas: document.createElement('canvas'), S };
+        c.canvas.width = c.canvas.height = Math.round(S * dpr);
         c.ctx = c.canvas.getContext('2d');
       }
       c.cx = px;
       c.cz = pz;
       c.s = scale;
       c.tiles = n;
-      this.drawWorld(c.ctx, new MapView(px, pz, scale, w * 2, h * 2, dpr));
+      this.drawWorld(c.ctx, new MapView(px, pz, scale, S, S, dpr));
+      const r = S / 2 / scale;
+      c.names = this.nav?.labels(px - r, pz - r, px + r, pz + r, { rank: 2, gap: 260, most: 16 }) || [];
     }
 
-    const v = new MapView(px, pz, scale, w, h, dpr);
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = MAP.water;
     ctx.fillRect(0, 0, bw, bh);
+    ctx.setTransform(dpr, 0, 0, dpr, bw / 2, bh / 2 + low * dpr);
+    ctx.save();
+    ctx.rotate(turn);
     const k = scale / c.s;
-    ctx.drawImage(c.canvas, dpr * ((c.cx - w / c.s - px) * scale + w * 0.5), dpr * ((c.cz - h / c.s - pz) * scale + h * 0.5),
-      dpr * w * 2 * k, dpr * h * 2 * k);
+    ctx.drawImage(c.canvas, (c.cx - px) * scale - S / 2 * k, (c.cz - pz) * scale - S / 2 * k, S * k, S * k);
+    ctx.restore();
 
-    v.screen(ctx);
-    const toX = (wx) => v.toX(wx);
-    const toY = (wz) => v.toY(wz);
+    const co = Math.cos(turn), si = Math.sin(turn);
+    const toX = (x, z) => ((x - px) * co - (z - pz) * si) * scale;
+    const toY = (x, z) => ((x - px) * si + (z - pz) * co) * scale;
+    const inside = (x, y, m = 0) => Math.abs(x) < w / 2 - m && y > -h / 2 - low + m && y < h / 2 - low - m;
 
-    // Live traffic blips
+    const game = this.game, goal = game?.view.goal;
+    if (goal) drawRoute(ctx, game.route, game.along, px, pz, goal, toX, toY, 3.6);
+
+    // Cars nearby
     const cars = this.trafficSystem?.cars;
     if (cars) {
-      ctx.fillStyle = 'rgba(226, 232, 240, 0.34)';
+      ctx.fillStyle = 'rgba(226, 238, 245, 0.42)';
       for (let i = 0; i < cars.length; i += 2) {
-        const cx = toX(cars[i].x);
-        const cy = toY(cars[i].z);
-        if (Math.abs(cx) < w * 0.5 && Math.abs(cy) < h * 0.5) ctx.fillRect(cx - 1, cy - 1, 2, 2);
+        const x = toX(cars[i].x, cars[i].z), y = toY(cars[i].x, cars[i].z);
+        if (inside(x, y)) ctx.fillRect(x - 1, y - 1, 2, 2);
       }
     }
-
-    if (this.waypoint) {
-      const wx = toX(this.waypoint.x);
-      const wy = toY(this.waypoint.z);
-      drawRoute(ctx, 0, 0, wx, wy, 3);
-      drawWaypoint(ctx, wx, wy, 4.5);
+    // The big streets' names, where there's room
+    const taken = [[0, 0, 44]], said = new Set();
+    for (const q of c.names || []) {
+      const x = toX(q.x, q.z), y = toY(q.x, q.z);
+      if (said.size > 3 || said.has(q.name) || !inside(x, y, 26) || taken.some(([a, b, r]) => Math.hypot(a - x, b - y) < r)) continue;
+      taken.push([x, y, 46]);
+      said.add(q.name);
+      streetName(ctx, shortName(q.name), x, y, upright(turn + Math.PI / 2 - q.h), 10.5, 0.92);
     }
 
-    // Places to find
+    if (!game?.mission) for (const s of game?.stands || []) {
+      const x = toX(s.x, s.z), y = toY(s.x, s.z);
+      if (inside(x, y, 5)) drawJob(ctx, x, y, 3.2, JOB[s.kind]);
+    }
+    const known = game?.save.found;
     for (const lm of NYC_LANDMARKS) {
-      const lx = toX(lm.x);
-      const ly = toY(lm.z);
-      if (Math.abs(lx) < w * 0.48 && Math.abs(ly) < h * 0.48) {
-        ctx.fillStyle = MAP.halo;
-        ctx.beginPath();
-        ctx.arc(lx, ly, 4.5, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#ffffff';
-        ctx.beginPath();
-        ctx.arc(lx, ly, 2.8, 0, Math.PI * 2);
-        ctx.fill();
-      }
+      const x = toX(lm.x, lm.z), y = toY(lm.x, lm.z);
+      if (inside(x, y, 5)) drawPlace(ctx, x, y, 3, !known || known.includes(lm.name));
+    }
+    if (goal) { // held at the edge when it's further off
+      let x = toX(goal.x, goal.z), y = toY(goal.x, goal.z);
+      const f = Math.min(1, (w / 2 - 11) / Math.max(1, Math.abs(x)), y < 0 ? (h / 2 + low - 11) / Math.max(1, -y) : (h / 2 - low - 11) / Math.max(1, y));
+      x *= f; y *= f;
+      drawGoal(ctx, x, y, f < 1 ? 5 : 6.5, goal.color);
     }
 
-    // The camera's view cone and the player's arrow at the centre
-    const camDir = this.cameraSystem.currentLookAt.clone().sub(this.cameraSystem.currentPos);
-    const camAngle = Math.atan2(camDir.x, camDir.z);
+    // The camera's view, and the player
+    const look = this.cameraSystem.currentLookAt, eye = this.cameraSystem.currentPos;
     ctx.save();
-    ctx.rotate(-camAngle + Math.PI);
+    ctx.rotate(turn + Math.PI - Math.atan2(look.x - eye.x, look.z - eye.z));
     const grad = ctx.createRadialGradient(0, 0, 2, 0, 0, 58);
-    grad.addColorStop(0, 'rgba(255, 255, 255, 0.3)');
-    grad.addColorStop(1, 'rgba(255, 255, 255, 0.0)');
+    grad.addColorStop(0, 'rgba(255, 255, 255, 0.26)');
+    grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
     ctx.fillStyle = grad;
     ctx.beginPath();
     ctx.moveTo(0, 0);
-    ctx.arc(0, 0, 58, -Math.PI * 0.72, -Math.PI * 0.28);
+    ctx.arc(0, 0, 58, -Math.PI * 0.68, -Math.PI * 0.32);
     ctx.closePath();
     ctx.fill();
     ctx.restore();
     ctx.save();
-    ctx.rotate(-ent.heading + Math.PI);
+    ctx.rotate(turn + Math.PI - ent.heading);
     drawPlayerArrow(ctx, -9, 6.5, 7);
     ctx.restore();
     ctx.restore();
+
+    // North, on the rim
+    if (this.elNorth) {
+      const nx = si, ny = -co, f = Math.min((w / 2 - 14) / Math.max(1e-3, Math.abs(nx)), (h / 2 - 14) / Math.max(1e-3, Math.abs(ny)));
+      this.elNorth.style.transform = `translate(${(w / 2 + nx * f).toFixed(1)}px, ${(h / 2 + ny * f).toFixed(1)}px)`;
+    }
   }
 
   /* ----------------------------- Full map ([M]) ----------------------------- */
@@ -526,15 +655,15 @@ class MplsMapSystem {
 
     const ent = this.controllerManager.getActiveEntity();
     if (this.elPlayerInfo) {
-      const text = `You are at ${getLocationLabel(ent.position.x, ent.position.z)}`;
+      const text = `You are at ${this.nameAt(ent.position.x, ent.position.z)}`;
       if (text !== this.playerInfoText) {
         this.playerInfoText = text;
         this.elPlayerInfo.textContent = text;
       }
     }
 
-    // The ground and the place pins: re-rendered only when the view, the search or the tiles change
-    const key = `${v.cx}|${v.cz}|${v.s}|${this.fullCanvas.width}|${this.fullCanvas.height}|${this.city.ready.length}`;
+    // The ground, the names and the places: drawn again only when the view, the tiles or the finds change
+    const key = `${v.cx}|${v.cz}|${v.s}|${this.fullCanvas.width}|${this.fullCanvas.height}|${this.city.ready.length}|${this.game?.save.found.length}|${!!this.game?.mission}`;
     if (!this.fullStatic) this.fullStatic = document.createElement('canvas');
     if (key !== this.fullStaticKey) {
       this.fullStaticKey = key;
@@ -546,6 +675,7 @@ class MplsMapSystem {
       const sctx = sc.getContext('2d');
       this.drawWorld(sctx, v);
       v.screen(sctx);
+      this.drawNames(sctx, v);
       this.drawPlaces(sctx, v);
     }
 
@@ -554,19 +684,29 @@ class MplsMapSystem {
     ctx.drawImage(this.fullStatic, 0, 0);
     v.screen(ctx);
     const toX = (wx) => v.toX(wx);
-    const toY = (wz) => v.toY(wz);
-    if (this.searchHit) {
-      ctx.strokeStyle = MAP.search;
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.arc(toX(this.searchHit.x), toY(this.searchHit.z), 14, 0, Math.PI * 2);
-      ctx.stroke();
+    const toY = (wx, wz = wx) => v.toY(wz);
+    const goal = this.game?.view.goal;
+    if (goal) {
+      drawRoute(ctx, this.game.route, this.game.along, ent.position.x, ent.position.z, goal, toX, toY, 5);
+      for (const s of this.game.mission?.offer.stops?.slice(this.game.mission.n) || []) drawGoal(ctx, toX(s.x), v.toY(s.z), 6);
+      drawGoal(ctx, toX(goal.x), v.toY(goal.z), 9, goal.color);
     }
-    if (this.waypoint) {
-      const wx = toX(this.waypoint.x);
-      const wy = toY(this.waypoint.z);
-      drawRoute(ctx, toX(ent.position.x), toY(ent.position.z), wx, wy, 4);
-      drawWaypoint(ctx, wx, wy, 7);
+    if (this.pin) {
+      const x = toX(this.pin.x), y = v.toY(this.pin.z);
+      ctx.beginPath(); // a pin, its point on the spot
+      ctx.moveTo(x, y);
+      ctx.bezierCurveTo(x - 4, y - 9, x - 11, y - 14, x - 11, y - 22);
+      ctx.arc(x, y - 22, 11, Math.PI, 0);
+      ctx.bezierCurveTo(x + 11, y - 14, x + 4, y - 9, x, y);
+      ctx.fillStyle = MAP.search;
+      ctx.strokeStyle = MAP.halo;
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(x, y - 22, 4, 0, Math.PI * 2);
+      ctx.fillStyle = MAP.halo;
+      ctx.fill();
     }
     // The player, with a slow pulse to find it at a glance
     ctx.save();
@@ -586,29 +726,43 @@ class MplsMapSystem {
     ctx.restore();
   }
 
-  // Place pins and their names (CSS pixels from the centre)
+  /** Street names, more of them the closer you look, never over each other */
+  drawNames(ctx, v) {
+    if (!this.nav || v.s < 0.075) return;
+    const rank = v.s > 0.85 ? 1 : v.s > 0.3 ? 2 : v.s > 0.14 ? 3 : 4, size = v.s > 0.85 ? 12 : 11, boxes = [];
+    ctx.font = `600 ${size}px ${FONT}`;
+    for (const q of this.nav.labels(v.minX, v.minZ, v.maxX, v.maxZ, { rank, gap: 520 / v.s, most: 160 })) {
+      const x = v.toX(q.x), y = v.toY(q.z), name = shortName(q.name), a = upright(Math.PI / 2 - q.h), half = ctx.measureText(name).width / 2 + 5;
+      const bw = Math.abs(Math.cos(a)) * half + Math.abs(Math.sin(a)) * 9, bh = Math.abs(Math.sin(a)) * half + Math.abs(Math.cos(a)) * 9;
+      if (boxes.some((b) => Math.abs(b[0] - x) < b[2] + bw && Math.abs(b[1] - y) < b[3] + bh)) continue;
+      boxes.push([x, y, bw, bh]);
+      streetName(ctx, name, x, y, a, size, 0.85);
+    }
+  }
+
+  // Jobs, and the places and their names (CSS pixels from the centre)
   drawPlaces(ctx, v) {
-    ctx.font = `600 12px ${FONT}`;
+    if (!this.game?.mission && v.s > 0.1) for (const s of this.game?.stands || []) {
+      const x = v.toX(s.x), y = v.toY(s.z);
+      if (Math.abs(x) < v.w * 0.5 + 10 && Math.abs(y) < v.h * 0.5 + 10) drawJob(ctx, x, y, v.s > 0.4 ? 5 : 3.4, JOB[s.kind]);
+    }
+    const known = this.game?.save.found, names = [];
+    ctx.font = `700 13px ${FONT}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
+    ctx.lineJoin = 'round';
     for (const lm of NYC_LANDMARKS) {
       const x = v.toX(lm.x), y = v.toY(lm.z);
       if (Math.abs(x) > v.w * 0.5 + 40 || Math.abs(y) > v.h * 0.5 + 40) continue;
-      ctx.fillStyle = MAP.halo;
-      ctx.beginPath();
-      ctx.arc(x, y, 6, 0, Math.PI * 2);
-      ctx.fill();
+      drawPlace(ctx, x, y, 4.4, !known || known.includes(lm.name));
+      const half = ctx.measureText(lm.short).width / 2 + 3;
+      if (v.s < 0.08 || names.some(([a, b, c]) => Math.abs(a - x) < c + half && Math.abs(b - y) < 17)) continue;
+      names.push([x, y, half]);
+      ctx.lineWidth = 3.5;
+      ctx.strokeStyle = MAP.halo;
+      ctx.strokeText(lm.short, x, y + 9);
       ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(x, y, 4, 0, Math.PI * 2);
-      ctx.fill();
-      if (v.s > 0.08) {
-        ctx.lineWidth = 3;
-        ctx.strokeStyle = MAP.halo;
-        ctx.strokeText(lm.short, x, y + 9);
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
-        ctx.fillText(lm.short, x, y + 9);
-      }
+      ctx.fillText(lm.short, x, y + 9);
     }
   }
 }

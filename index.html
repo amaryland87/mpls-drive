@@ -5,7 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Mpls Drive</title>
   <link rel="icon" href="data:," />
-  <meta name="description" content="Minneapolis in 3D on Slop New York's engine (three.js WebGPURenderer and TSL): drive a cab, walk, cycle or fly over the real city, its hills, bridges and the Mississippi." />
+  <meta name="description" content="Drive the real Minneapolis in your browser: pick up riders, run orders and race the parkways, over the city's own streets, hills, lakes and bridges." />
+  <meta name="theme-color" content="#07131c" />
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
   <!-- three.js dev branch (builds committed to mrdoob/three.js@fa57cf648fc36a9c5999f0076bfeea4960de50f6, served by jsDelivr) -->
   <script type="importmap">
@@ -48,6 +49,10 @@
   <link rel="modulepreload" href="./js/mpls-blocks.js" />
   <link rel="modulepreload" href="./js/mpls-signals.js" />
   <link rel="modulepreload" href="./js/mpls-places.js" />
+  <link rel="modulepreload" href="./js/mpls-markers.js" />
+  <link rel="modulepreload" href="./js/mpls-nav.js" />
+  <link rel="modulepreload" href="./js/mpls-save.js" />
+  <link rel="modulepreload" href="./js/mpls-quality.js" />
   <link rel="modulepreload" href="./js/ground.js" />
   <link rel="modulepreload" href="./js/controllers.js" />
   <link rel="modulepreload" href="./js/touch-controls.js" />
@@ -63,13 +68,13 @@
   <link rel="modulepreload" href="./js/audio-system.js" />
   <link rel="modulepreload" href="./js/main.js" />
   <script type="module" src="./js/main.js"></script>
-  <!-- Inter (UI) & Overpass (street-name signs: modelled on Highway Gothic, the US road sign typeface) -->
+  <!-- Overpass (signs, numbers and headings: modelled on Highway Gothic, the US road sign typeface) & Inter (reading) -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..800&amp;family=Overpass:wght@600;700&amp;display=swap" />
-  <link rel="stylesheet" href="./css/style.css?v=20261022-repo-link" />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..800&amp;family=Overpass:wght@600;700;800;900&amp;display=swap" />
+  <link rel="stylesheet" href="./css/style.css?v=20261225" />
 </head>
-<body>
+<body data-mode="car">
   <!-- Icon sprite (24 × 24 stroke icons, drawn in currentColor) -->
   <svg class="icon-sprite" width="0" height="0" aria-hidden="true" focusable="false">
     <defs>
@@ -81,6 +86,10 @@
       <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.8v2.1M12 19.1v2.1M2.8 12h2.1M19.1 12h2.1M5.5 5.5 7 7M17 17l1.5 1.5M5.5 18.5 7 17M17 7l1.5-1.5"/></symbol>
       <symbol id="i-twilight" viewBox="0 0 24 24"><path d="M3 15.5h18M7.5 19h9M8 15.5a4 4 0 0 1 8 0M17.5 4v3.2M15.9 5.6h3.2M7 7.4v1.8M6.1 8.3h1.8"/></symbol>
       <symbol id="i-moon" viewBox="0 0 24 24"><path d="M19.5 14.6A7.8 7.8 0 0 1 9.4 4.5a7.8 7.8 0 1 0 10.1 10.1z"/></symbol>
+      <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7 18.500a4 4 0 0 1-.4-8 5.500 5.500 0 0 1 10.600-1.200A4.600 4.600 0 0 1 17 18.500z"/></symbol>
+      <symbol id="i-rain" viewBox="0 0 24 24"><path d="M7 14.500a3.700 3.700 0 0 1-.3-7.400 5.300 5.300 0 0 1 10.200-1.100A4.300 4.300 0 0 1 17 14.500M9 13.500l-1.200 3M13 13.500l-1.200 3M11 18l-1.200 3M15.500 17l-1.200 3"/></symbol>
+      <symbol id="i-snow" viewBox="0 0 24 24"><path d="M12 3v18M4.200 7.500l15.600 9M19.800 7.500l-15.600 9M9.800 4.500 12 6.700l2.200-2.200M9.800 19.500l2.200-2.200 2.200 2.200"/></symbol>
+      <symbol id="i-leaf" viewBox="0 0 24 24"><path d="M5 19 13 11M6.500 17.500C3.500 11 9 5 19.500 4.500 19.500 15 13 20.500 6.500 17.500z"/></symbol>
       <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21.2s-6.6-5.7-6.6-11.2a6.6 6.6 0 0 1 13.2 0c0 5.5-6.6 11.2-6.6 11.2z"/><circle cx="12" cy="10" r="2.4"/></symbol>
       <symbol id="i-map" viewBox="0 0 24 24"><path d="M9 4.5 3.5 6.6v13l5.5-2.1 6 2.1 5.5-2.1v-13L15 6.6 9 4.5zM9 4.5v13M15 6.6v13"/></symbol>
       <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/></symbol>
@@ -97,150 +106,137 @@
       <symbol id="i-fit" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></symbol>
       <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.3"/><path d="m20 20-4.6-4.6"/></symbol>
       <symbol id="i-close" viewBox="0 0 24 24"><path d="m6.5 6.5 11 11M17.5 6.5l-11 11"/></symbol>
+      <symbol id="i-phone" viewBox="0 0 24 24"><rect x="6.5" y="2.8" width="11" height="18.4" rx="2.6"/><path d="M10.6 18.4h2.8"/></symbol>
+      <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+      <symbol id="i-bag" viewBox="0 0 24 24"><path d="M5.5 8.5h13l-1 11.5h-11zM9 8.5V7a3 3 0 0 1 6 0v1.5"/></symbol>
+      <symbol id="i-flag" viewBox="0 0 24 24"><path d="M6 21V4M6 5c3-1.8 6 1.8 12 0v8.6c-6 1.8-9-1.8-12 0"/></symbol>
+      <symbol id="i-hand" viewBox="0 0 24 24"><circle cx="12" cy="6" r="2.6"/><path d="M12 9.2c-3.4 0-5 2.2-5 5.6h2l.6 6h4.8l.6-6h2c0-3.4-1.6-5.6-5-5.6zM16.6 10.8l2.8-5"/></symbol>
+      <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3.6 2.6 5.4 5.9.8-4.3 4.1 1 5.9-5.2-2.8-5.2 2.8 1-5.9L3.5 9.800l5.9-.8z"/></symbol>
+      <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5.5" y="10.5" width="13" height="9.5" rx="2"/><path d="M8.5 10.500V7.800a3.5 3.5 0 0 1 7 0v2.7"/></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.6 4.600L19 7.5"/></symbol>
+      <symbol id="i-t-straight" viewBox="0 0 24 24"><path d="M12 20.500V4.500M6.5 10 12 4.500l5.5 5.5"/></symbol>
+      <symbol id="i-t-right" viewBox="0 0 24 24"><path d="M6 20.500v-7a4 4 0 0 1 4-4h9M14 4.500l5 5-5 5"/></symbol>
+      <symbol id="i-t-slight-right" viewBox="0 0 24 24"><path d="M8 20.500V14l8.5-8.500M9.5 5h7.500v7.5"/></symbol>
+      <symbol id="i-t-sharp-right" viewBox="0 0 24 24"><path d="M6.5 20.500V4.500l10 11M17 8.500v7.500h-7.5"/></symbol>
+      <symbol id="i-t-uturn" viewBox="0 0 24 24"><path d="M17.5 20.500V9.500a5 5 0 0 0-10 0v7M3.5 12.500l4 4 4-4"/></symbol>
+      <symbol id="i-t-arrive" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="2.5" fill="currentColor"/></symbol>
     </defs>
   </svg>
 
-  <!-- Loading Screen -->
+  <!-- Loading: the night the title stands in until the city is up. The title's sign is over it, so nothing jumps. -->
   <div id="loading-overlay" role="status" aria-live="polite">
     <div class="loader">
-      <span class="mta-bullet loader-bullet" aria-hidden="true">MN</span>
-      <div class="loader-title">Mpls Drive</div>
       <div class="loader-track is-indeterminate" aria-hidden="true"><span id="loading-progress" class="loader-fill"></span></div>
-      <div id="loading-status">Initializing WebGPURenderer &amp; TSL Shaders...</div>
+      <div id="loading-status">Loading</div>
     </div>
   </div>
 
-  <!-- 3D WebGPU Viewport Container -->
-  <main id="canvas-container" aria-label="3D Interactive Minneapolis Viewport"></main>
+  <main id="canvas-container" aria-label="Minneapolis in 3D"></main>
 
-  <!-- Top-Left: Brand & Renderer Telemetry -->
-  <header class="hud hud-top-left">
-    <div class="panel brand">
-      <span class="mta-bullet" aria-hidden="true">MN</span>
-      <div class="brand-titles">
-        <div class="brand-heading">
-          <h1>Mpls Drive</h1>
-          <a class="repo-link" href="https://github.com/amaryland87/mpls-drive" target="_blank" rel="noopener noreferrer" aria-label="Slop Mpls, Mpls Drive's code on GitHub (opens in a new tab)">Slop Mpls <span aria-hidden="true">↗</span></a>
-        </div>
-        <div class="brand-subtitle">three.js · WebGPU · TSL · <span id="hud-fps" class="fps-ok">60</span> fps</div>
-      </div>
-    </div>
-    <div id="play-count" class="panel play-count" hidden><span class="play-count-n"></span> played</div>
-  </header>
+  <!-- The title: the sign, and the menu js/mpls-ui.js puts under it once the city is up -->
+  <section id="title-screen" class="title-screen" aria-label="Mpls Drive">
+    <h1 class="title-sign"><svg class="wordmark" viewBox="-16 -18 279 206" role="img" aria-label="Mpls Drive">
+      <defs>
+        <g id="wm-a"><path transform="translate(0 0)" d="M0 60V0l24 34L48 0v60"/><path transform="translate(78 0)" d="M0 60V0h22a17 17 0 0 1 0 34H0"/><path transform="translate(147 0)" d="M0 0v60h34"/><path transform="translate(211 0)" d="M35 11C32 3 25 0 18 0 8 0 2 6 2 14c0 20 34 12 34 32 0 8-7 14-18 14C9 60 3 56 0 49"/></g>
+        <g id="wm-b" transform="translate(0 92) scale(0.9148 .82)"><path transform="translate(0 0)" d="M0 0v60h14a26 30 0 0 0 0-60z"/><path transform="translate(70 0)" d="M0 60V0h20a16 16 0 0 1 0 32H0M18 32l18 28"/><path transform="translate(136 0)" d="M0 0v60"/><path transform="translate(166 0)" d="M0 0l20 60L40 0"/><path transform="translate(236 0)" d="M34 0H0v60h34M0 30h28"/></g>
+      </defs>
+      <g class="wm-steel"><path d="M-10 172H257M-10 184H257M0 172l20.6 12M20.6 172l-20.6 12M21 172l20.6 12M41.2 172l-20.6 12M41 172l20.6 12M61.8 172l-20.6 12M62 172l20.6 12M82.3 172l-20.6 12M82 172l20.6 12M102.9 172l-20.6 12M103 172l20.6 12M123.5 172l-20.6 12M124 172l20.6 12M144.1 172l-20.6 12M144 172l20.6 12M164.7 172l-20.6 12M165 172l20.6 12M185.2 172l-20.6 12M185 172l20.6 12M205.8 172l-20.6 12M206 172l20.6 12M226.4 172l-20.6 12M226 172l20.6 12M247.0 172l-20.6 12"/><path d="M8 60v124M239 60v124M89 60v124M163 60v124"/></g>
+      <g class="wm-red"><use href="#wm-a" class="wm-rim"/><use href="#wm-a" class="wm-face"/><use href="#wm-a" class="wm-glow"/><use href="#wm-a" class="wm-tube"/></g>
+      <g class="wm-blue"><use href="#wm-b" class="wm-rim"/><use href="#wm-b" class="wm-face"/><use href="#wm-b" class="wm-glow"/><use href="#wm-b" class="wm-tube"/></g>
+    </svg></h1>
+    <div id="title-body" class="title-body"></div>
+    <div id="play-count" class="play-count" hidden><span class="play-count-n"></span> people have played</div>
+  </section>
 
-  <!-- Top-Right Toolbar: Time of Day, Teleport, Map & Clean View -->
+  <!-- Top left: the job in hand -->
+  <div class="hud hud-top-left">
+    <section id="hud-mission" class="panel mission" aria-label="Current job" hidden></section>
+    <div id="hud-coach" class="panel coach" role="status" hidden></div>
+    <div id="hud-fps-box" class="fps" hidden><span id="hud-fps">60</span> fps</div>
+  </div>
+
+  <!-- Top centre: the next turn, as the sign over the street -->
+  <div class="hud hud-top-center">
+    <div id="hud-turn" class="guide-sign" aria-live="off" hidden></div>
+  </div>
+
+  <!-- Top right: money and level, the phone, the map and the menu -->
   <div class="hud hud-top-right">
+    <div id="hud-wallet" class="panel wallet" aria-label="Money and level">
+      <span id="hud-weather" class="wallet-weather" hidden></span>
+      <span id="hud-money" class="wallet-money">$0</span>
+      <span class="wallet-level">Level <span id="hud-level">1</span><span class="wallet-bar" aria-hidden="true"><span id="hud-xp"></span></span></span>
+    </div>
     <div id="hud-toolbar" class="panel toolbar">
-      <div class="time-switch" role="group" aria-label="Atmosphere &amp; time of day">
-        <button id="time-golden" class="time-btn active" data-time="golden" type="button" title="Golden Hour">
-          <svg class="icon" aria-hidden="true"><use href="#i-golden"/></svg><span class="seg-label">Golden Hour</span>
-        </button>
-        <button id="time-midday" class="time-btn" data-time="midday" type="button" title="Sunny Midday">
-          <svg class="icon" aria-hidden="true"><use href="#i-sun"/></svg><span class="seg-label">Midday</span>
-        </button>
-        <button id="time-twilight" class="time-btn" data-time="twilight" type="button" title="Blue Hour">
-          <svg class="icon" aria-hidden="true"><use href="#i-twilight"/></svg><span class="seg-label">Blue Hour</span>
-        </button>
-        <button id="time-midnight" class="time-btn" data-time="midnight" type="button" title="Night 23:00">
-          <svg class="icon" aria-hidden="true"><use href="#i-moon"/></svg><span class="seg-label">Night</span>
-        </button>
-      </div>
-      <span class="toolbar-divider" aria-hidden="true"></span>
-      <button id="btn-teleport" class="tool-btn" type="button" popovertarget="teleport-popover" title="Teleport the active player">
-        <svg class="icon" aria-hidden="true"><use href="#i-pin"/></svg><span class="tool-label">Teleport</span><svg class="icon icon-sm" aria-hidden="true"><use href="#i-chevron-down"/></svg>
-      </button>
-      <button id="btn-open-map" class="tool-btn" type="button" title="Full Minneapolis street map [M]">
-        <svg class="icon" aria-hidden="true"><use href="#i-map"/></svg><span class="tool-label">Map</span><kbd>M</kbd>
-      </button>
-      <span class="toolbar-divider" aria-hidden="true"></span>
-      <button id="btn-sound" class="tool-btn icon-only" type="button" title="Mute sound [N]" aria-label="Mute sound" aria-pressed="true">
-        <svg class="icon" aria-hidden="true"><use href="#i-sound"/></svg>
-      </button>
-      <button id="btn-toggle-hud" class="tool-btn icon-only" type="button" title="Clean view: hide the HUD [H]" aria-label="Hide HUD" aria-pressed="false">
-        <svg class="icon icon-hide" aria-hidden="true"><use href="#i-eye"/></svg><svg class="icon icon-show" aria-hidden="true"><use href="#i-eye-off"/></svg>
-      </button>
+      <button id="btn-phone" class="icon-btn" type="button" title="Phone: jobs and places [J]" aria-label="Phone: jobs and places"><svg class="icon" aria-hidden="true"><use href="#i-phone"/></svg></button>
+      <button id="btn-open-map" class="icon-btn" type="button" title="Map [M]" aria-label="Map"><svg class="icon" aria-hidden="true"><use href="#i-map"/></svg></button>
+      <button id="btn-menu" class="icon-btn" type="button" title="Menu [Esc]" aria-label="Menu"><svg class="icon" aria-hidden="true"><use href="#i-menu"/></svg></button>
     </div>
   </div>
 
-  <!-- Teleport Destinations (native popover: light-dismiss & Esc) -->
-  <div id="teleport-popover" class="popover" popover data-side="below" data-anchor="hud-toolbar" aria-label="Teleport the active player">
-    <div class="pop-title">Teleport to</div>
-    <button id="tp-downtown" class="pop-item tp-btn" data-teleport="downtown" type="button"><span class="pop-name">Nicollet Mall</span><span class="pop-sub">S 10th St · Downtown</span></button>
-    <button id="tp-ids" class="pop-item tp-btn" data-teleport="ids" type="button"><span class="pop-name">IDS Center</span><span class="pop-sub">Nicollet Mall · Downtown</span></button>
-    <button id="tp-stadium" class="pop-item tp-btn" data-teleport="stadium" type="button"><span class="pop-name">US Bank Stadium</span><span class="pop-sub">Chicago Ave · Downtown East</span></button>
-    <button id="tp-stonearch" class="pop-item tp-btn" data-teleport="stonearch" type="button"><span class="pop-name">Stone Arch Bridge</span><span class="pop-sub">West River Pkwy · Mill District</span></button>
-    <button id="tp-stanthony" class="pop-item tp-btn" data-teleport="stanthony" type="button"><span class="pop-name">Saint Anthony Main</span><span class="pop-sub">Main St · Marcy-Holmes</span></button>
-    <button id="tp-uptown" class="pop-item tp-btn" data-teleport="uptown" type="button"><span class="pop-name">Uptown</span><span class="pop-sub">Hennepin & Lake</span></button>
-    <button id="tp-bdemakaska" class="pop-item tp-btn" data-teleport="bdemakaska" type="button"><span class="pop-name">Bde Maka Ska</span><span class="pop-sub">Lake St · Uptown</span></button>
-    <button id="tp-minnehaha" class="pop-item tp-btn" data-teleport="minnehaha" type="button"><span class="pop-name">Minnehaha Falls</span><span class="pop-sub">Minnehaha Pkwy · Minnehaha</span></button>
-  </div>
-
-  <!-- Bottom-Left: Street-Name Signs & Live GPS Radar Minimap -->
+  <!-- Bottom left: where you are, and the radar -->
   <div class="hud hud-bottom-left">
     <div id="hud-location" class="location" aria-live="off"></div>
-    <aside id="minimap-card" class="panel radar" aria-label="Live Minneapolis Street Radar Minimap" title="Open the full Minneapolis street map [M]">
+    <aside id="minimap-card" class="panel radar" aria-label="Radar" title="Open the map [M]">
       <canvas id="minimap-canvas"></canvas>
-      <span class="radar-north" aria-hidden="true">N</span>
-      <kbd class="radar-key">M</kbd>
+      <span id="radar-north" class="radar-north" aria-hidden="true">N</span>
     </aside>
   </div>
 
-  <!-- Bottom-Center: Third-Person Mode Switcher & Controls Guide -->
+  <!-- Bottom centre: what people say, what you can start here, and how you're getting about -->
   <footer class="hud hud-bottom-center">
+    <div id="hud-say" class="say" role="status" aria-live="polite"></div>
+    <button id="hud-prompt" class="prompt" type="button" hidden></button>
     <div id="hud-controls-hint" class="controls-hint"></div>
-    <nav id="mode-switch" class="panel mode-switch" aria-label="Third-Person Navigation Mode">
+    <nav id="mode-switch" class="panel mode-switch" aria-label="How you get about">
       <span class="mode-indicator" aria-hidden="true"></span>
-      <button id="mode-person" class="mode-btn" data-mode="person" type="button" title="Person [1]">
-        <svg class="icon" aria-hidden="true"><use href="#i-walk"/></svg><span class="mode-label">Walk</span><kbd>1</kbd>
-      </button>
-      <button id="mode-car" class="mode-btn active" data-mode="car" type="button" title="Car · Yellow Cab [2]">
-        <svg class="icon" aria-hidden="true"><use href="#i-car"/></svg><span class="mode-label">Drive</span><kbd>2</kbd>
-      </button>
-      <button id="mode-cyclist" class="mode-btn" data-mode="cyclist" type="button" title="Cyclist [3]">
-        <svg class="icon" aria-hidden="true"><use href="#i-bike"/></svg><span class="mode-label">Cycle</span><kbd>3</kbd>
-      </button>
-      <button id="mode-helicopter" class="mode-btn" data-mode="helicopter" type="button" title="Helicopter [4]">
-        <svg class="icon" aria-hidden="true"><use href="#i-heli"/></svg><span class="mode-label">Fly</span><kbd>4</kbd>
-      </button>
+      <button id="mode-person" class="mode-btn" data-mode="person" type="button" title="Walk [1]" aria-label="Walk"><svg class="icon" aria-hidden="true"><use href="#i-walk"/></svg></button>
+      <button id="mode-car" class="mode-btn active" data-mode="car" type="button" title="Drive [2]" aria-label="Drive"><svg class="icon" aria-hidden="true"><use href="#i-car"/></svg></button>
+      <button id="mode-cyclist" class="mode-btn" data-mode="cyclist" type="button" title="Cycle [3]" aria-label="Cycle"><svg class="icon" aria-hidden="true"><use href="#i-bike"/></svg></button>
+      <button id="mode-helicopter" class="mode-btn" data-mode="helicopter" type="button" title="Fly [4]" aria-label="Fly"><svg class="icon" aria-hidden="true"><use href="#i-heli"/></svg></button>
     </nav>
   </footer>
 
-  <!-- Bottom-Right: Speed Cluster & Camera Switcher -->
+  <!-- Bottom right: speed, gear and boost, and the skills being strung together -->
   <div class="hud hud-bottom-right">
-    <section id="hud-cluster" class="panel cluster" aria-label="Vehicle telemetry and camera">
-      <div class="gauge">
-        <div class="gauge-top">
-          <span id="hud-active-mode" class="gauge-label">Yellow Cab</span>
-          <span class="gauge-alt"><span class="gauge-alt-label">Alt</span> <span id="hud-altitude">0</span> ft</span>
-        </div>
-        <div class="gauge-speed"><span id="hud-speed">0</span><span class="gauge-unit">mph</span></div>
-        <div class="gauge-meter" aria-hidden="true"><span id="hud-speed-meter"></span></div>
+    <div id="hud-combo" class="combo" aria-live="off" hidden></div>
+    <section id="hud-cluster" class="cluster" aria-label="Speed">
+      <svg class="dial" viewBox="0 0 200 200" aria-hidden="true">
+        <circle class="dial-face" cx="100" cy="100" r="96"/>
+        <path class="dial-track" pathLength="100" d="M43.4 156.600A80 80 0 1 1 156.6 156.6"/>
+        <path id="hud-speed-meter" class="dial-value" pathLength="100" d="M43.4 156.600A80 80 0 1 1 156.6 156.6"/>
+        <path class="dial-boost-track" pathLength="100" d="M52.6 147.400A67 67 0 1 1 147.4 147.4"/>
+        <path id="hud-boost" class="dial-boost" pathLength="100" d="M52.6 147.400A67 67 0 1 1 147.4 147.4"/>
+        <g id="dial-ticks" class="dial-ticks"></g>
+      </svg>
+      <div class="dial-read">
+        <span id="hud-speed">0</span>
+        <span id="hud-unit" class="dial-unit">mph</span>
       </div>
-      <div id="camera-switch" class="camera-switch">
-        <button id="cam-prev" class="icon-btn" type="button" title="Previous camera" aria-label="Previous camera">
-          <svg class="icon" aria-hidden="true"><use href="#i-chevron-left"/></svg>
-        </button>
-        <button id="cam-menu-btn" class="camera-current" type="button" popovertarget="camera-popover" title="All cameras [V cycles]">
-          <svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg><span id="hud-active-camera">3rd-Person Chase</span><kbd>V</kbd>
-        </button>
-        <button id="cam-next" class="icon-btn" type="button" title="Next camera [V]" aria-label="Next camera">
-          <svg class="icon" aria-hidden="true"><use href="#i-chevron-right"/></svg>
-        </button>
-      </div>
+      <div class="dial-gear"><span id="hud-gear">1</span></div>
+      <div class="dial-alt"><span id="hud-altitude">0</span> ft up</div>
+      <span id="hud-active-mode" class="dial-name"></span>
     </section>
   </div>
 
-  <!-- Touch input stays available in clean view; the map temporarily suspends it. -->
+  <!-- The way to the stop: a marker over it, or an arrow at the screen's edge -->
+  <div id="hud-goal" class="goal" aria-hidden="true" hidden><svg class="goal-arrow" viewBox="0 0 24 24"><path d="M12 3.5 19 18l-7-3.600L5 18z"/></svg><span class="goal-pin"></span><span class="goal-d"></span></div>
+  <div id="hud-count" class="count" aria-hidden="true" hidden></div>
+  <div id="hud-toasts" class="toasts" role="status" aria-live="polite"></div>
+  <div id="screen-fade" class="screen-fade" aria-hidden="true"></div>
+
+  <!-- Touch input stays available in clean view; the map and the menus put it away. -->
   <section id="touch-controls" aria-label="Touch controls" hidden>
     <div class="touch-movement">
       <div id="touch-stick" role="group" aria-label="Movement joystick: drag up or down to move, left or right to turn">
         <span class="touch-stick-axis" aria-hidden="true"></span>
         <span id="touch-stick-knob" aria-hidden="true"></span>
       </div>
-      <span class="touch-caption">Move &amp; steer</span>
     </div>
-    <p class="touch-look-hint">Drag to look · Pinch to zoom</p>
     <div class="touch-actions" role="group" aria-label="Hold to perform an action">
+      <button class="touch-action" data-touch-action="boost" type="button" aria-label="Boost" aria-pressed="false" hidden>
+        <span aria-hidden="true">»</span><span data-touch-label="boost">Boost</span>
+      </button>
       <button class="touch-action" data-touch-action="up" type="button" aria-label="Jump" aria-pressed="false" hidden>
         <span aria-hidden="true">↑</span><span data-touch-label="up">Jump</span>
       </button>
@@ -250,21 +246,8 @@
     </div>
   </section>
 
-  <!-- All Cameras: 3 Follow Cameras + 6 Minneapolis Vantage Cameras + Auto-Director Drone -->
-  <div id="camera-popover" class="popover" popover data-side="above" data-anchor="hud-cluster" data-align="hud-cluster" aria-label="Multiple Camera Angles">
-    <div class="pop-title">Follow</div>
-    <button id="cam-chase" class="pop-item cam-btn active" data-camera="chase" type="button"><span class="pop-name">3rd-Person Chase</span><kbd>5</kbd></button>
-    <button id="cam-action" class="pop-item cam-btn" data-camera="action" type="button"><span class="pop-name">Low-Angle Action</span><kbd>6</kbd></button>
-    <button id="cam-pov" class="pop-item cam-btn" data-camera="pov" type="button"><span class="pop-name">First-Person / Cockpit</span><kbd>7</kbd></button>
-    <div class="pop-title">Scenic</div>
-    <button id="cam-stoneArch" class="pop-item cam-btn" data-camera="stoneArch" type="button"><span class="pop-name">Stone Arch Bridge</span><kbd>0</kbd></button>
-    <button id="cam-nicollet" class="pop-item cam-btn" data-camera="nicollet" type="button"><span class="pop-name">Nicollet Mall &amp; IDS</span><kbd>8</kbd></button>
-    <button id="cam-stadium" class="pop-item cam-btn" data-camera="stadium" type="button"><span class="pop-name">US Bank Stadium Prow</span><kbd>9</kbd></button>
-    <button id="cam-foshay" class="pop-item cam-btn" data-camera="foshay" type="button"><span class="pop-name">Foshay Tower Deck</span></button>
-    <button id="cam-loring" class="pop-item cam-btn" data-camera="loring" type="button"><span class="pop-name">Loring Park &amp; Skyline</span></button>
-    <button id="cam-riverfront" class="pop-item cam-btn" data-camera="riverfront" type="button"><span class="pop-name">Mississippi &amp; Skyline</span></button>
-    <button id="cam-drone" class="pop-item cam-btn" data-camera="drone" type="button"><span class="pop-name">Auto-Director Aerial</span></button>
-  </div>
+  <!-- The menus (js/mpls-ui.js): pause, phone, garage, settings, results, photo mode -->
+  <div id="screens"></div>
 
   <!-- Full-Screen Interactive Minneapolis Street Map ([M]) -->
   <section id="fullmap-modal" class="fullmap-modal hidden" role="dialog" aria-modal="true" aria-label="Full Minneapolis Interactive Street Map">
@@ -274,15 +257,14 @@
 
     <div class="fullmap-header">
       <div class="panel fullmap-title">
-        <span class="mta-bullet" aria-hidden="true">MN</span>
         <div>
-          <h2>Minneapolis Street Atlas</h2>
-          <p id="fullmap-player-info" class="fullmap-subtitle">You are on Hennepin Avenue</p>
+          <h2>City map</h2>
+          <p id="fullmap-player-info" class="fullmap-subtitle"></p>
         </div>
       </div>
       <label class="panel fullmap-search-wrap">
         <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
-        <input id="fullmap-search" class="fullmap-search" type="text" placeholder="Search places &amp; streets — Stone Arch Bridge, Nicollet, Hennepin…" aria-label="Search street or landmark" autocomplete="off" spellcheck="false" />
+        <input id="fullmap-search" class="fullmap-search" type="text" placeholder="Find a place, street or address" aria-label="Find a place, street or address" autocomplete="off" spellcheck="false" />
       </label>
       <button id="close-fullmap-btn" class="panel tool-btn fullmap-close" type="button" title="Close map [M / Esc]">
         <svg class="icon" aria-hidden="true"><use href="#i-close"/></svg><span class="tool-label">Close</span><kbd>Esc</kbd>
@@ -311,15 +293,19 @@
 
     <div class="fullmap-footer">
       <div class="panel fullmap-status">
-        <span id="fullmap-hover-info">Click anywhere to teleport &amp; set your GPS route · Drag to pan · Scroll to zoom</span>
+        <span id="fullmap-hover-info">Click the map to set a pin</span>
+        <button id="map-route" class="btn btn-small" type="button" hidden>Route here</button>
+        <button id="map-jump" class="btn btn-small btn-quiet" type="button" hidden>Jump here</button>
       </div>
     </div>
 
     <div class="panel fullmap-legend">
       <span class="legend-item"><span class="legend-swatch player-swatch"></span>You</span>
+      <span class="legend-item"><span class="legend-swatch gps-swatch"></span>Route</span>
+      <span class="legend-item"><span class="legend-dot" style="--c:#ffbe55"></span>Rides</span>
+      <span class="legend-item"><span class="legend-dot" style="--c:#ff6a4d"></span>Orders</span>
+      <span class="legend-item"><span class="legend-dot" style="--c:#4fd0f5"></span>Circuits</span>
       <span class="legend-item"><span class="legend-swatch landmark-swatch"></span>Place</span>
-      <span class="legend-item"><span class="legend-swatch gps-swatch"></span>GPS route</span>
-      <span class="legend-item"><span class="legend-swatch bridge-swatch"></span>Bridge / Hwy</span>
       <span id="fullmap-counts" class="legend-counts"></span>
     </div>
   </section>

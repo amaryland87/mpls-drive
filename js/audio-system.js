@@ -173,6 +173,11 @@ class CityAudioSystem {
     context.onstatechange = () => this.onStateChange();
   }
 
+  /** [Mpls] 0 to 1, from the settings */
+  setVolume(v) {
+    this.volume = Math.max(0, Math.min(1, v));
+  }
+
   setEnabled(enabled) {
     this.enabled = !!enabled;
     try { localStorage.setItem('nyc-sound', this.enabled ? 'on' : 'off'); } catch { /* Storage is optional. */ }
@@ -420,7 +425,7 @@ class CityAudioSystem {
     const enclosure = this.acoustics.enclosure;
     smooth(this.reflections.gain, 0.02 + enclosure * 0.22, now, 0.4);
     smooth(this.reflectionFilter.frequency, 2400 + enclosure * 3400, now, 0.4);
-    smooth(this.master.gain, 0.65, now, 0.12);
+    smooth(this.master.gain, 0.65 * (this.volume ?? 1) * (this.duck ?? 1), now, 0.12); // [Mpls] the volume setting; quieter behind a menu
     const sources = this.sources.collect(this.listener, elapsed);
     for (let i = this.events.length - 1; i >= 0; i--) {
       const event = this.events[i];
