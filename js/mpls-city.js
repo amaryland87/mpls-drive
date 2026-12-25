@@ -13,7 +13,7 @@ import {
   cityUniforms, evaluateApartmentInterior, createRoadSurfaceMaterial, createRoadPaintMaterial, createSidewalkMaterial,
   createCurbMaterial, createWaterMaterial, createPavedStreetMaterial,
 } from './tsl-materials.js';
-import { decodeGround, setGround, groundH, bridgeList, bridgeHeightAt, cityXZ, PIECE, ROAD_Y, WALK_Y, SOLID_CELL } from './mpls-geo.js';
+import { decodeGround, setGround, setHeroes, groundH, bridgeList, bridgeHeightAt, cityXZ, PIECE, ROAD_Y, WALK_Y, SOLID_CELL } from './mpls-geo.js';
 import { createTreeField } from './mpls-trees.js';
 import { createStadium } from './mpls-stadium.js';
 import { ground as sharedGround } from './ground.js';
@@ -46,6 +46,7 @@ export async function createCity({ scene, renderer, base, tex, lowPower = false 
   }
   const ground = { x0, z0, step: index.gr.step, nx: index.gr.nx, nz: index.gr.nz, h: decodeGround(buf, index.gr) };
   setGround(ground);
+  setHeroes(index.heroY);
 
   const worker = new Worker(new URL('./mpls-worker.js', import.meta.url), { type: 'module' });
   // What it sends before the page is ready to take it (the bridges, built while the facades load) is kept for then
@@ -55,7 +56,7 @@ export async function createCity({ scene, renderer, base, tex, lowPower = false 
     type: 'init', base: new URL(base, location.href).href,
     ground: { ...ground, h: ground.h.slice() },
     palette: { walls: index.walls, houseWall: index.houseWall, houseRoof: index.houseRoof, boxWall: index.boxWall, roofs: index.roofs },
-    bridges: index.br,
+    bridges: index.br, heroY: index.heroY,
   });
 
   /* ------------------------------- Materials ------------------------------- */

@@ -26,8 +26,8 @@ export function color(hex) {
 const scaled = (c, k) => [c[0] * k, c[1] * k, c[2] * k];
 
 /* ------------------------------ Lie of the land ------------------------------
-   The ground's real height from the 2022 LiDAR survey (city/ground.bin): a node every GR.step metres from the map's
-   corner. Between nodes the height follows the same two triangles a cell of the ground mesh is cut into, so
+   The ground's real height from the LiDAR survey, with the streets graded into it (city/ground.bin,
+   tools/grade_ground.py): a node every GR.step metres from the map's corner. Between nodes the height follows the same two triangles a cell of the ground mesh is cut into, so
    everything set on groundH() sits exactly on the ground you see.                                                */
 const GR = { x0: 0, z0: 0, step: 10, nx: 2, nz: 2, h: new Float32Array(4) };
 export function setGround(g) { Object.assign(GR, g); }
@@ -37,12 +37,12 @@ export function groundH(x, z) {
   return u + v <= 1 ? H[k] + (H[k + 1] - H[k]) * u + (H[k + GR.nx] - H[k]) * v
     : H[k + GR.nx + 1] + (H[k + GR.nx] - H[k + GR.nx + 1]) * (1 - u) + (H[k + 1] - H[k + GR.nx + 1]) * (1 - v);
 }
-/** city/ground.bin: rows of int16 centimetre steps from the node before. */
+/** city/ground.bin: rows of int16 steps (gr.q metres each) from the node before. */
 export function decodeGround(buf, gr) {
-  const d = new Int16Array(buf), h = new Float32Array(gr.nx * gr.nz);
+  const d = new Int16Array(buf), h = new Float32Array(gr.nx * gr.nz), q = gr.q || 0.01;
   for (let j = 0; j < gr.nz; j++) {
     let acc = 0;
-    for (let i = 0; i < gr.nx; i++) { acc += d[j * gr.nx + i]; h[j * gr.nx + i] = acc / 100; }
+    for (let i = 0; i < gr.nx; i++) { acc += d[j * gr.nx + i]; h[j * gr.nx + i] = acc * q; }
   }
   return h;
 }
@@ -819,8 +819,11 @@ function furnitureGeo(G, kind, x, z, ang) {
  * A hero building (tools/hero_house.py): one real building modelled in detail from the full LiDAR survey
  * and an aerial photo, triangle by triangle, standing on the ground at its centre.
  */
+let heroY = {};                    // index.json heroY: the height each was modelled to stand at
+export function setHeroes(y) { heroY = y || {}; }
+const heroBase = (x, z) => heroY[x + ',' + z] ?? groundH(x, z);
 function heroGeo(G, S, hx) {
-  const base = groundH(hx.x, hx.z);
+  const base = heroBase(hx.x, hx.z);
   for (const ring of hx.rings) for (let i = 0; i < ring.length; i++) {
     const a = ring[i], b = ring[(i + 1) % ring.length];
     S.add(a[0], a[1], b[0], b[1], 0, base + hx.top);
@@ -1534,7 +1537,7 @@ export function bridgeList(br8) {
     }
     if (!best) continue;
     best.hero = true;
-    best.h.fill(groundH(H.x, H.z) + H.deck - DECK_TOP + 0.03);
+    best.h.fill(heroBase(H.x, H.z) + H.deck - DECK_TOP + 0.03);
   }
 
   // An approach slab at an end that stops short. The surveyed ground, a node every 10 m, can be a metre or two down

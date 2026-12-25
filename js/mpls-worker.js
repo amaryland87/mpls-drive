@@ -2,7 +2,7 @@
 // for a tile, this fetches its data and map image, builds its big buildings, collision and surface map, and sends
 // them back as transferable typed arrays; then, piece by piece as the camera comes near, the houses, streets, lamps
 // and trees. The page (mpls-city.js) only wraps the arrays in geometries.
-import { setGround, setPalette, buildTile, buildDetail, groundGrid, waterArrays, cityXZ, ROAD_KINDS, fitTrees, fitLamps, bridgeList, bridgeMeshes, setDecks } from './mpls-geo.js';
+import { setGround, setHeroes, setPalette, buildTile, buildDetail, groundGrid, waterArrays, cityXZ, ROAD_KINDS, fitTrees, fitLamps, bridgeList, bridgeMeshes, setDecks } from './mpls-geo.js';
 import { buildSidewalks } from './mpls-blocks.js';
 
 const tiles = new Map();       // key -> { raw: piece -> detail records, atlas }
@@ -130,6 +130,7 @@ self.onmessage = async ({ data: msg }) => {
       base = msg.base;
       setGround(msg.ground);
       setPalette(msg.palette);
+      setHeroes(msg.heroY);
       bridges = bridgeList(msg.bridges || []);
       setDecks(bridges);
       {
