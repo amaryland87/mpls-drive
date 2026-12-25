@@ -6,6 +6,9 @@
 // Units are metres: x east, z south, y up, centred on 44.966 N, 93.259 W. Heights come from the LiDAR ground grid
 // (setGround), so everything stands on the hills and the streets follow them.
 import { ShapeUtils, Vector2 } from './mpls-shapeutils.js';
+import { survey, mass, dress, skywaysIn, skyway, setBuildingPalette } from './mpls-buildings.js';
+import { nearSet } from './mpls-shops.js';
+import { furniture } from './mpls-furniture.js';
 
 export const LAT0 = 44.966, LON0 = -93.259;
 export function cityXZ(lat, lon) {
@@ -77,6 +80,7 @@ const ROOF_GREY = ['#a8a59e', '#b9b5ad', '#9d9a94', '#c4c0b6', '#8f8d88'].map(co
 const PAL = { walls: [], houseWall: [], houseRoof: [], boxWall: [], roofs: [] };     // filled from index.json
 export function setPalette(index) {
   for (const k of Object.keys(PAL)) PAL[k] = (index[k] || []).map(color);
+  setBuildingPalette(index);
 }
 // [Mpls] Roof colours come from the aerial photo (bake_tiles.py), which sees a roof's colour; shingles and gravel are
 // darker than that on average in the texture array, so these bring them back up to it.
@@ -193,12 +197,6 @@ function boxGeo(G, cx, y0, cz, sx, sy, sz, ang, side, top, col, topCol = col) {
   for (let i = 0; i < 4; i++) wall(G, c[i], c[(i + 1) % 4], y0, y0 + sy, side, col);
   flatRoof(G, [c], y0 + sy, top, topCol);
 }
-function shrink(ring, k) {
-  let cx = 0, cz = 0;
-  for (const [x, z] of ring) { cx += x; cz += z; }
-  cx /= ring.length; cz /= ring.length;
-  return ring.map(([x, z]) => [cx + (x - cx) * k, cz + (z - cz) * k]);
-}
 function pointInRing(x, z, r) {
   let hit = false;
   for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
@@ -223,74 +221,20 @@ function buildingRings(b) {
   return { rings, cx, cz, rad: rad / rings[0].length };
 }
 
-/** One big building: facade walls (storefront below if it has one), a gravel roof, and a parapet with rooftop plant. */
-function building(G, S, b) {
-  const [fac, tint, H10, H010, flags] = b;
-  const H = H10 / 10, H0 = H010 / 10;
+/** One big building's collision: its footprint's walls, and a box for the sound. (What's drawn of it: mpls-buildings.js) */
+function buildingSolid(S, b) {
+  const H = b[2] / 10, H0 = b[3] / 10;
   const { rings, cx, cz, rad } = buildingRings(b);
-  // Neighbours and stacked 3D parts often share a wall line. Pull each one in a few
-  // centimetres, taller ones more, so no two walls ever sit in the same plane and flicker.
   const k = 1 - (0.04 + H * 0.0015) / Math.max(4, rad);
   for (const ring of rings) for (const p of ring) { p[0] = cx + (p[0] - cx) * k; p[1] = cz + (p[1] - cz) * k; }
-  if (S) {
-    // Anything starting above head height (skyways, canopies) can be driven under.
-    const base = seat(rings[0]).y;
-    if (H0 < 3) for (const ring of rings) for (let i = 0; i < ring.length; i++) {
-      const a = ring[i], c2 = ring[(i + 1) % ring.length];
-      S.add(a[0], a[1], c2[0], c2[1], 0, base + H);
-    }
-    const xs = rings[0].map((p) => p[0]), zs = rings[0].map((p) => p[1]);
-    S.block(Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs), base + H0 - 1, base + H);
-    return;
-  }
-  G.seat(rings[0]);
-  const col = PAL.walls[tint];
-  const R = rand(cx * 31 + cz * 17);
-  const seen = (flags >> 2) - 1;                       // [Mpls] the roof's colour in the aerial photo
-  const roofCol = seen >= 0 && PAL.roofs[seen] ? lifted(PAL.roofs[seen], GRAVEL_LIFT) : ROOF_GREY[Math.floor(R() * ROOF_GREY.length)];
-  const tall = H >= 50 && H0 === 0 && rings.length === 1;
-  const body = tall ? H * 0.86 : H;
-  for (const ring of rings) for (let i = 0; i < ring.length; i++) {
+  // Anything starting above head height (skyways, canopies) can be driven under.
+  const base = seat(rings[0]).y;
+  if (H0 < 3) for (const ring of rings) for (let i = 0; i < ring.length; i++) {
     const a = ring[i], c2 = ring[(i + 1) % ring.length];
-    if (flags & 1) {
-      wall(G, a, c2, H0, Math.min(body, 4.5), LAYER.storefront, col);
-      if (body > 4.6) wall(G, a, c2, 4.5, body, fac, col);
-    } else {
-      wall(G, a, c2, H0, body, fac, col);
-    }
+    S.add(a[0], a[1], c2[0], c2[1], 0, base + H);
   }
-  if (tall) {
-    // Towers step back near the top, then a darker crown.
-    const mid = shrink(rings[0], 0.8), crown = shrink(rings[0], 0.55);
-    flatRoof(G, rings, body, LAYER.gravel, roofCol);
-    for (let i = 0; i < mid.length; i++) wall(G, mid[i], mid[(i + 1) % mid.length], body, H * 0.96, fac, col);
-    flatRoof(G, [mid], H * 0.96, LAYER.gravel, roofCol);
-    const dark = scaled(col, 0.7);
-    for (let i = 0; i < crown.length; i++) wall(G, crown[i], crown[(i + 1) % crown.length], H * 0.96, H, PLAIN[fac], dark);
-    flatRoof(G, [crown], H, LAYER.metal, dark);
-    return;
-  }
-  flatRoof(G, rings, H, LAYER.gravel, roofCol);
-  if (flags & 2) {
-    // A parapet round the edge, and some rooftop units on bigger roofs.
-    const inner = shrink(rings[0], Math.max(0.5, 1 - 0.35 / Math.max(4, rad)));
-    for (let i = 0; i < rings[0].length; i++) {
-      const a = rings[0][i], c2 = rings[0][(i + 1) % rings[0].length];
-      wall(G, a, c2, H, H + 0.9, PLAIN[fac], col);
-      wall(G, inner[(i + 1) % inner.length], inner[i], H, H + 0.9, PLAIN[fac], col);
-      G.quad([a[0], H + 0.9, a[1]], [c2[0], H + 0.9, c2[1]], [inner[(i + 1) % inner.length][0], H + 0.9, inner[(i + 1) % inner.length][1]],
-        [inner[i][0], H + 0.9, inner[i][1]], [0, 0], [1, 0], [1, 0.1], [0, 0.1], LAYER.concPlain, CONCRETE);
-    }
-    const xs = rings[0].map(p => p[0]), zs = rings[0].map(p => p[1]);
-    const area = (Math.max(...xs) - Math.min(...xs)) * (Math.max(...zs) - Math.min(...zs));
-    const units = Math.min(6, Math.floor(area / 600));
-    for (let n = 0, tries = 0; n < units && tries < 30; tries++) {
-      const x = Math.min(...xs) + R() * (Math.max(...xs) - Math.min(...xs)), z = Math.min(...zs) + R() * (Math.max(...zs) - Math.min(...zs));
-      if (!pointInRing(x, z, inner)) continue;
-      boxGeo(G, x, H, z, 2 + R() * 3, 1.2 + R() * 1.4, 1.6 + R() * 2.5, R() * 3, LAYER.metal, LAYER.metal, WHITE);
-      n++;
-    }
-  }
+  const xs = rings[0].map((p) => p[0]), zs = rings[0].map((p) => p[1]);
+  S.block(Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs), base + H0 - 1, base + H);
 }
 
 /** Local frame of a box: world point for local (u along its length, y, w across it). */
@@ -739,81 +683,10 @@ function signGeo(G, B, s, atlas) {
 }
 
 /* --------------------------- [Mpls] Street furniture ---------------------------
-   What the city and OpenStreetMap say stands along the streets (bake_tiles.py fu): hydrants, benches, litter bins, bus
-   stop signs and shelters, Nice Ride docks, mailboxes, wooden utility poles, bike racks and the light rail's platform
-   canopies. Simple boxes in the facade array's plain layers, each turned by ang (towards the street: +x local).    */
-const FURN = {
-  hydrant: color('#d9a91c'), cap: color('#3a3c3f'), bench: color('#2f3a33'), wood: color('#8a6a4a'), bin: color('#2b2d30'),
-  sign: color('#f4f4f0'), signBand: color('#1d4f91'), steel: color('#6d7277'), glass: color('#cfe0ea'), roof: color('#3b4046'),
-  nice: color('#6cae3e'), mailbox: color('#1f4e8c'), pole: color('#6b5440'), rack: color('#8b9095'),
-};
+   What the city and OpenStreetMap say stands along the streets (bake_tiles.py fu), drawn by mpls-furniture.js.     */
 // Footprints for collision: [kind] = [half length along, half width across, height] (null: nothing to hit)
 export const FURN_SIZE = [[0.2, 0.2, 0.8], [0.9, 0.3, 0.9], [0.3, 0.3, 1.0], [0.05, 0.05, 2.9], [1.8, 0.8, 2.6],
   [4, 0.4, 1.2], [0.3, 0.3, 1.2], [0.16, 0.16, 11], null, null];
-function furnitureGeo(G, kind, x, z, ang) {
-  const base = G.seat([[x, z]]);
-  const P = localFrame(x, z, ang);                  // local u: towards the street, w: along it
-  const box = (u, y, w, su, sy, sw, layer, col, top = layer) => {
-    const [bx, , bz] = P(u, 0, w);
-    boxGeo(G, bx, y, bz, su, sy, sw, ang, layer, top, col);
-  };
-  const M = LAYER.metal, C = LAYER.concPlain;
-  switch (kind) {
-    case 0:   // a fire hydrant: barrel, bonnet and two nozzles
-      box(0, 0, 0, 0.26, 0.62, 0.26, M, FURN.hydrant);
-      box(0, 0.62, 0, 0.2, 0.14, 0.2, M, FURN.cap);
-      box(0, 0.36, 0, 0.44, 0.1, 0.1, M, FURN.hydrant);
-      break;
-    case 1:   // a bench: seat and back on two legs, facing the street
-      box(-0.08, 0.42, 0, 0.42, 0.06, 1.8, M, FURN.wood);
-      box(-0.3, 0.45, 0, 0.06, 0.45, 1.8, M, FURN.wood);
-      for (const w of [-0.75, 0.75]) box(-0.1, 0, w, 0.45, 0.42, 0.06, M, FURN.bench);
-      break;
-    case 2:   // a litter bin
-      box(0, 0, 0, 0.55, 0.95, 0.55, M, FURN.bin);
-      break;
-    case 3:   // a bus stop sign: a post and a Metro Transit plate facing along the street
-      box(0, 0, 0, 0.07, 2.9, 0.07, M, FURN.steel);
-      box(0, 2.2, 0.26, 0.04, 0.6, 0.45, M, FURN.sign);
-      box(0, 2.62, 0.26, 0.045, 0.16, 0.45, M, FURN.signBand);
-      break;
-    case 4:   // a bus shelter: glass back and ends, a dark roof, a bench inside, open to the street
-      box(-0.75, 0, 0, 0.05, 2.3, 3.6, LAYER.glass, FURN.glass);
-      for (const w of [-1.8, 1.8]) box(-0.15, 0, w, 1.2, 2.3, 0.05, LAYER.glass, FURN.glass);
-      for (const [u, w] of [[-0.75, -1.8], [-0.75, 1.8], [0.45, -1.8], [0.45, 1.8]]) box(u, 0, w, 0.08, 2.4, 0.08, M, FURN.roof);
-      box(-0.15, 2.4, 0, 1.6, 0.14, 3.9, M, FURN.roof);
-      box(-0.5, 0.42, 0, 0.35, 0.06, 2.2, M, FURN.steel);
-      break;
-    case 5:   // a Nice Ride dock: the green kiosk and a row of docking posts along the curb
-      box(0, 0, -3.6, 0.45, 2.1, 0.6, M, FURN.nice);
-      box(0, 0, 0.6, 0.12, 0.08, 7.2, M, FURN.steel);
-      for (let w = -2.6; w <= 3.8; w += 0.8) box(0, 0, w, 0.12, 0.8, 0.14, M, FURN.nice);
-      break;
-    case 6:   // a blue USPS mailbox
-      box(0, 0, 0, 0.5, 1.15, 0.5, M, FURN.mailbox);
-      break;
-    case 7:   // a wooden utility pole with its crossarm
-      box(0, -0.3, 0, 0.28, 11.3, 0.28, LAYER.fence, FURN.pole);
-      box(0, 10.2, 0, 0.12, 0.12, 2.4, LAYER.fence, FURN.pole);
-      break;
-    case 8:   // a bike rack: three hoops along the walk
-      for (const w of [-0.8, 0, 0.8]) {
-        box(0, 0, w - 0.3, 0.05, 0.85, 0.05, M, FURN.rack);
-        box(0, 0, w + 0.3, 0.05, 0.85, 0.05, M, FURN.rack);
-        box(0, 0.82, w, 0.05, 0.05, 0.65, M, FURN.rack);
-      }
-      break;
-    case 9: { // a light rail platform's canopy, 30 m along the track: posts every 6 m and a roof
-      const Q = localFrame(x, z, ang);
-      for (let u = -15; u <= 15; u += 6) { const [bx, , bz] = Q(u, 0, 0); boxGeo(G, bx, 0, bz, 0.2, 3.3, 0.2, ang, M, M, FURN.steel); }
-      const [bx, , bz] = Q(0, 0, 0);
-      boxGeo(G, bx, 3.3, bz, 31, 0.18, 3.4, ang, M, M, FURN.roof);
-      boxGeo(G, bx, 0, bz, 30, 0.3, 3.0, ang, C, C, CONCRETE);
-      break;
-    }
-  }
-  return base;
-}
 
 /**
  * A hero building (tools/hero_house.py): one real building modelled in detail from the full LiDAR survey
@@ -904,18 +777,30 @@ export function buildTile(x0, z0, tile, data, isStadium, sidewalkAt = null) {
     const i = clamp(Math.floor((x - x0) / PIECE), 0, n - 1), j = clamp(Math.floor((z - z0) / PIECE), 0, n - 1);
     let T = pieces.get(j * 8 + i);
     if (!T) {
-      T = { key: j * 8 + i, cx: x0 + (i + 0.5) * PIECE, cz: z0 + (j + 0.5) * PIECE, G: new Geo(), h: [], g: [], t: [], f: [], s: [], rd: [], jn: [], cw: [], lp: [], fu: [] };
+      T = { key: j * 8 + i, cx: x0 + (i + 0.5) * PIECE, cz: z0 + (j + 0.5) * PIECE, G: new Geo(), B: new Geo(), bl: [], sk: [], h: [], g: [], t: [], f: [], s: [], rd: [], jn: [], cw: [], lp: [], fu: [] };
       pieces.set(j * 8 + i, T);
     }
     return T;
   };
   const S = new Solids();
   const stadium = [];
+  const drawn = [];
   for (const b of data.b) {
     const { cx, cz } = buildingRings(b);
-    building(null, S, b.slice());
-    if (isStadium(b, cx, cz)) { stadium.push(buildingRings(b).rings[0]); continue; }
-    building(pieceAt(cx, cz).G, null, b.slice());
+    buildingSolid(S, b);
+    if (isStadium(b, cx, cz)) stadium.push(buildingRings(b).rings[0]);
+    else drawn.push(b);
+  }
+  // [Mpls] (looked over together first: which walls face a street, or a neighbour)
+  for (const it of survey(drawn)) {
+    const T = pieceAt(it.cx, it.cz);
+    T.bl.push(it);
+    mass(T.G, T.B, it);
+  }
+  for (const s of skywaysIn(x0, z0, x0 + tile, z0 + tile)) {
+    const T = pieceAt(s.x, s.z);
+    T.sk.push(s);
+    skyway(T.G, s);
   }
   for (const hx of data.hx || []) heroGeo(pieceAt(hx.x, hx.z).G, S, hx);
   // Collision for everything now; the shapes of the small things wait until they're near.
@@ -1014,8 +899,8 @@ export function buildTile(x0, z0, tile, data, isStadium, sidewalkAt = null) {
   }
   const out = [];
   for (const T of pieces.values()) {
-    out.push({ key: T.key, cx: T.cx, cz: T.cz, city: T.G.arrays(), detail: T.h.length + T.g.length + T.t.length + T.f.length + T.s.length + T.rd.length + T.lp.length + T.fu.length > 0 });
-    T.G = null;
+    out.push({ key: T.key, cx: T.cx, cz: T.cz, city: T.G.arrays(), base: T.B.arrays(), detail: T.bl.length + T.sk.length + T.h.length + T.g.length + T.t.length + T.f.length + T.s.length + T.rd.length + T.lp.length + T.fu.length > 0 });
+    T.G = T.B = null;
   }
   const corners = [];
   for (let i = 0; i < data.s.length; i += 6) corners.push(...data.s.slice(i, i + 6));
@@ -1116,14 +1001,18 @@ function mapShapes(data) {
  * A piece's detail: houses, garages, fences, signs and street furniture (city), streets (road, concrete, brick, walk,
  * curb, trail, paint), sign blades (signs), lamp spots ([x, z, angle, fixture] flat) and tree sites ([x, y, z, h, r] flat).
  */
-export function buildDetail(T, atlas) {
+export function buildDetail(T, atlas, signRes = 84) {
   const G = new Geo();
   for (const h of T.h) houseGeo(G, h);
   for (const g of T.g) garageGeo(G, g);
   T.f.forEach((f, n) => fenceGeo(G, f, n + f[2]));
   const B = { p: [], uv: [] };
   if (atlas) for (const s of T.s) signGeo(G, B, s, atlas);
-  for (const [kind, x10, z10, a100] of T.fu) furnitureGeo(G, kind, x10 / 10, z10 / 10, a100 / 100);
+  // [Mpls] the big buildings' cornices, shopfronts and roofs, the skyways' framing, the street furniture
+  const D = nearSet(G);
+  for (const it of T.bl) dress(D, it);
+  for (const s of T.sk) skyway(G, s, D);
+  for (const [kind, x10, z10, a100] of T.fu) furniture(D, kind, x10 / 10, z10 / 10, a100 / 100);
   const S = {
     road: new Geo(true), walk: new Geo(true), curb: new Geo(true), trail: new Geo(true), paint: new PaintGeo(),
     concrete: new Geo(true), brick: new Geo(true), posts: [],
@@ -1175,7 +1064,7 @@ export function buildDetail(T, atlas) {
     signs = { position, normal: flatNormals(position), uv: Float32Array.from(B.uv) };
   }
   return {
-    city: G.arrays(), road: S.road.arrays(), walk: S.walk.arrays(), curb: S.curb.arrays(), trail: S.trail.arrays(),
+    city: G.arrays(), shopSigns: D.signs.arrays(signRes), shopGlass: D.glass.arrays(), clear: D.clear.arrays(), road: S.road.arrays(), walk: S.walk.arrays(), curb: S.curb.arrays(), trail: S.trail.arrays(),
     concrete: S.concrete.arrays(), brick: S.brick.arrays(),
     paint: S.paint.arrays(), signs, lamps: Float32Array.from(lamps), trees: Float32Array.from(trees),
   };
