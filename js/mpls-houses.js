@@ -77,12 +77,12 @@ class Mesh {
   on(F) { this.ox = F.ox; this.oz = F.oz; this.tx = F.tx; this.tz = F.tz; this.nx = F.nx; this.nz = F.nz; }
   ground(s, d) { return this.groundH(this.ox + this.tx * s + this.nx * d, this.oz + this.tz * s + this.nz * d) - this.y0; }
   vert(s, y, d, ns, ny, nd, u, v, layer, col, ao) {
-    const k = this.nv++, a = k * 3, b = k * 4, e = k * 2;
-    this.p[a] = this.ox + this.tx * s + this.nx * d; this.p[a + 1] = y + this.y0; this.p[a + 2] = this.oz + this.tz * s + this.nz * d;
-    this.n[b] = (this.tx * ns + this.nx * nd) * 127; this.n[b + 1] = ny * 127; this.n[b + 2] = (this.tz * ns + this.nz * nd) * 127;
-    this.uv[e] = u * UV; this.uv[e + 1] = v * UV;
-    this.la[b] = layer; this.la[b + 1] = ao * 255; this.la[b + 2] = this.seed; this.la[b + 3] = this.glow;
-    this.c[b] = col[0] * 255 + 0.5; this.c[b + 1] = col[1] * 255 + 0.5; this.c[b + 2] = col[2] * 255 + 0.5; this.c[b + 3] = 255;
+    const k = this.nv++, a = k * 3, b = k * 4, e = k * 2, { p, n, uv, la, c, tx, tz, nx, nz } = this;
+    p[a] = this.ox + tx * s + nx * d; p[a + 1] = y + this.y0; p[a + 2] = this.oz + tz * s + nz * d;
+    n[b] = (tx * ns + nx * nd) * 127; n[b + 1] = ny * 127; n[b + 2] = (tz * ns + nz * nd) * 127;
+    uv[e] = u * UV; uv[e + 1] = v * UV;
+    la[b] = layer; la[b + 1] = ao * 255; la[b + 2] = this.seed; la[b + 3] = this.glow;
+    c[b] = col[0] * 255 + 0.5; c[b + 1] = col[1] * 255 + 0.5; c[b + 2] = col[2] * 255 + 0.5; c[b + 3] = 255;
   }
   fan(k0, n) {
     const f = this.fine, I = this.idx[f];
@@ -345,7 +345,7 @@ function steps(m, H, s, d, y, w, rail) {
 function walk(m, s, d, w, sidewalkAt, reach, least = 0) {
   if (!sidewalkAt) return;
   let end = least;                                              // (as far as this if there's nothing to meet)
-  for (let q = d + 0.4; q < d + reach; q += 0.35) {
+  for (let q = d + 0.4; q < d + reach; q += 0.5) {
     if (sidewalkAt(m.ox + m.tx * s + m.nx * q, m.oz + m.tz * s + m.nz * q)) { end = q; break; }
   }
   if (!end) return;
@@ -1065,9 +1065,11 @@ export function buildHouses(T, env) {
     for (let k = 7; k + 3 < 7 + r[6] * 2; k += 2) alleys.push([r[k] / 10, r[k + 1] / 10, r[k + 2] / 10, r[k + 3] / 10]);
   }
   const pavedAt = env.sidewalkAt && ((x, z) => env.sidewalkAt(x, z) || alleys.some(([ax, az, bx, bz]) => {
+    if ((x < ax - 2 && x < bx - 2) || (x > ax + 2 && x > bx + 2) || (z < az - 2 && z < bz - 2) || (z > az + 2 && z > bz + 2)) return false;
     const dx = bx - ax, dz = bz - az, t = clamp(((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1), 0, 1);
     return Math.hypot(x - ax - dx * t, z - az - dz * t) < 2;
   }));
-  for (const g of T.g) garageGeo(m, g, { ...env, pavedAt });
+  const genv = { ...env, pavedAt };
+  for (const g of T.g) garageGeo(m, g, genv);
   return m.arrays();
 }
