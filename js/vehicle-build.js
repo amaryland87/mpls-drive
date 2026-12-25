@@ -442,6 +442,9 @@ class Build {
 
   /** Everything into the model. */
   done() {
+    const [eps, tol] = [[0.02, 0.45], [0.004, 0.12], [0.0007, 0.02]][this.detail];
+    const same = (tag) => (this.names[tag] === undefined ? tag : this.names[tag]);
+    for (const skin of [this.h, this.c]) if (skin) skin.simplify(eps, tol, same);
     this.m.skin(this.h, { ...this.names, clad: 'clad' });
     if (this.c) this.m.skin(this.c, this.names);
     return this;
@@ -494,6 +497,12 @@ const PICTURES = {
 /** A wheel facing out along +x at the origin. style: split, multi, five, mesh, aero, muscle, steel, truck. */
 function wheel({ r, w, rim = 0.68, style = 'split', finish = 'alloy' }, detail = 2) {
   const m = new Model();
+  if (!detail) { // a black drum with a bright face
+    const R0 = r * rim, h = w / 2;
+    m.lathe([[r, -h], [r, h], [R0, h]], [0, 0, 0], 'x', 'tyre', { seg: 9 });
+    m.lathe([[R0, h], [R0 * 0.5, h * 0.75], [0.0001, h * 0.8]], [0, 0, 0], 'x', finish, { seg: 9 });
+    return m;
+  }
   const R = r * rim, seg = detail === 2 ? 28 : 12, e = w / 2;
   if (detail === 2) {
     const g = r - 0.007;

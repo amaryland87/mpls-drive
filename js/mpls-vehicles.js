@@ -3,7 +3,7 @@
 import * as THREE from 'three/webgpu';
 import {
   attribute, uniform, float, vec2, vec3, color, texture, mix, step, max, abs, fract, floor, sin, dot, smoothstep, time,
-  positionLocal, positionView, positionWorld, normalView, positionViewDirection, instanceIndex, cameraWorldMatrix, atan
+  positionLocal, positionView, positionWorld, normalView, positionViewDirection, cameraWorldMatrix, atan
 } from 'three/tsl';
 import { cityUniforms } from './tsl-materials.js';
 import { LAMP } from './vehicle-body.js';
@@ -130,7 +130,7 @@ function solidMaterial({ hero = false, instanced = false, parked = false, paint 
     glow = glow.add(mix(color(0xffe6ae), img, pic).mul(is(LAMP.SIGN)).mul(dark.mul(1.0).add(0.35)));
     glow = glow.add(color(0xffe9c4).mul(is(LAMP.CABIN)).mul(dark).mul(0.5));
     if (hero) glow = glow.add(color(0x4aa3d8).mul(is(LAMP.SCREEN)).mul(dark.mul(0.25).add(0.12)));
-    const phase = instanced ? fract(float(instanceIndex).mul(0.618)) : float(0), t = fract(time.mul(1.6).add(phase));
+    const phase = instanced ? fract(st.w.mul(17.3)) : float(0), t = fract(time.mul(1.6).add(phase));
     const strobe = step(0.5, fract(t.mul(6)));
     glow = glow.add(color(0xff1a22).mul(is(LAMP.RED)).mul(step(t, 0.5)).mul(strobe).mul(6));
     glow = glow.add(color(0x2a6cff).mul(is(LAMP.BLUE)).mul(step(0.5, t)).mul(strobe).mul(7));
@@ -162,6 +162,32 @@ function geometry(buf) {
   g.setAttribute('vSurf', new THREE.Float32BufferAttribute(buf.surf, 4));
   g.setAttribute('vUv', new THREE.Float32BufferAttribute(buf.uv, 2));
   g.setIndex(buf.index);
+  return g;
+}
+
+// Appends a model's triangles to a buffer, moved to (x, y, z) and turned about if on the right
+function append(buf, part, x, y, z) {
+  const o = buf.position.length / 3, s = x < 0 ? -1 : 1;
+  for (let i = 0; i < part.position.length; i += 3) {
+    buf.position.push(s * part.position[i] + x, part.position[i + 1] + y, s * part.position[i + 2] + z);
+    buf.normal.push(s * part.normal[i], part.normal[i + 1], s * part.normal[i + 2]);
+  }
+  for (const k of ['color', 'surf', 'uv']) for (const v of part[k]) buf[k].push(v);
+  for (const i of part.index) buf.index.push(i + o);
+}
+
+/** A vehicle of the traffic (detail 1 near, 0 far, which has its wheels on) or, with `wheels`, a parked one. */
+function vehicleGeometry(id, detail, wheels = !detail) {
+  const { solid } = design(id, detail).m, w = DESIGNS[id].wheel;
+  if (wheels) { const part = wheel(w, detail).solid; for (const z of [w.zf, w.zr]) for (const s of [1, -1]) append(solid, part, s * w.x, w.r, z); }
+  return geometry(solid);
+}
+
+/** One wheel for the traffic, facing +x. It shares the bodies' material, so it has their paint and lamps, all zero. */
+function wheelGeometry(id) {
+  const g = geometry(wheel(DESIGNS[id].wheel, 1).solid), n = g.attributes.position.count;
+  g.setAttribute('paintColor', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+  g.setAttribute('carState', new THREE.BufferAttribute(new Float32Array(n * 4), 4));
   return g;
 }
 
@@ -207,4 +233,4 @@ function buildHero(id, hex) {
   };
 }
 
-export { VEHICLES, buildHero, solidMaterial, glassMaterial, geometry, atlas };
+export { VEHICLES, buildHero, vehicleGeometry, wheelGeometry, solidMaterial, glassMaterial, geometry, atlas };

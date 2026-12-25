@@ -38,7 +38,7 @@ export class VehicleEffects {
     const puff = this.puffGeo = new THREE.PlaneGeometry(1, 1);
     this.puffPos = new Float32Array(PUFFS * 4); this.puffLook = new Float32Array(PUFFS * 4);
     puff.setAttribute('puffPos', new THREE.InstancedBufferAttribute(this.puffPos, 4).setUsage(THREE.DynamicDrawUsage)); // x, y, z, size
-    puff.setAttribute('puffLook', new THREE.InstancedBufferAttribute(this.puffLook, 4).setUsage(THREE.DynamicDrawUsage)); // opacity, seed, -, -
+    puff.setAttribute('puffLook', new THREE.InstancedBufferAttribute(this.puffLook, 4).setUsage(THREE.DynamicDrawUsage)); // opacity, seed, whiteness, -
     const smoke = new THREE.SpriteNodeMaterial({ transparent: true, depthWrite: false });
     const p = attribute('puffPos', 'vec4'), look = attribute('puffLook', 'vec4');
     smoke.positionNode = p.xyz;
@@ -46,7 +46,8 @@ export class VehicleEffects {
     const q = uv().sub(0.5).mul(2), r = length(q);
     // a lumpy edge, different for each
     const lump = sin(q.x.mul(5).add(look.y.mul(40))).mul(sin(q.y.mul(6).sub(look.y.mul(23)))).mul(0.16).add(sin(q.x.add(q.y).mul(11).add(look.y.mul(71))).mul(0.06));
-    smoke.colorNode = mix(color(0xd4d6d8), color(0x3b4048), smoothstep(0.55, 1.3, cityUniforms.uInteriorGlow)).mul(float(0.86).add(q.y.mul(0.14)));
+    const day = mix(color(0xc4c7ca), color(0xf6f9fd), look.z), dark = mix(color(0x3b4048), color(0x59636f), look.z); // smoke; powder and spray are whiter
+    smoke.colorNode = mix(day, dark, smoothstep(0.55, 1.3, cityUniforms.uInteriorGlow)).mul(float(0.86).add(q.y.mul(0.14)));
     smoke.opacityNode = look.x.mul(smoothstep(1.0, 0.15, r.add(lump)));
     smoke.mrtNode = keepGBuffer;
     this.smoke = new THREE.InstancedMesh(puff, smoke, PUFFS);
@@ -77,7 +78,7 @@ export class VehicleEffects {
   }
 
   /** After the vehicle has moved: c the entity, d its drive (vehicle-drive.js). */
-  update(dt, c, d, active) {
+  update(dt, c, d, active, road = 'dry') {
     this.now += dt;
     this.time.value = this.now;
     const sin = Math.sin(c.heading), cos = Math.cos(c.heading), v = Math.hypot(c.speed, c.vx, c.vz);
@@ -86,20 +87,26 @@ export class VehicleEffects {
     const front = active ? Math.max(clamp01((c.slipFront - 0.2) * 3) * clamp01(v / 8), c.wheelspin * (d.driven[1] ? 0 : 1), c.braking > 0.9 && v > 14 ? 0.25 : 0) : 0;
     const dirX = v > 1 ? (sin * c.speed + c.vx) / v : sin, dirZ = v > 1 ? (cos * c.speed + c.vz) / v : cos;
     const half = d.tyre * 0.42;
+    const loose = road === 'dry' ? 0 : road === 'snow' ? 1 : 0.7; // snow and water fly up whenever the wheels turn fast enough
+    const thrown = active ? loose * clamp01((v - 5) / 22) * 0.75 : 0;
     for (let i = 0; i < 4; i++) {
-      const s = i < 2 ? front : rear;
+      const slide = i < 2 ? front : rear, s = loose ? Math.max(slide, thrown * (i < 2 ? 0.6 : 1)) : slide;
       if (s < 0.12 || c.contact[i] <= 0) { this.trails[i] = null; continue; }
       const [x, z] = d.wheels[i];
       const wx = c.position.x + sin * z + cos * x, wz = c.position.z + cos * z - sin * x;
-      this._mark(i, wx, c.ground[i], wz, half, dirX, dirZ, Math.min(1, s * 0.9 + 0.1));
-      if (s > 0.4) {
-        this.pending += dt * s * 11;
+      // rubber on a dry road; a slide clears the snow down to the asphalt; water keeps no mark
+      if (slide < 0.12 || road === 'wet') this.trails[i] = null;
+      else this._mark(i, wx, c.ground[i], wz, half, dirX, dirZ, Math.min(1, slide * 0.9 + 0.1) * (loose ? 0.45 : 1));
+      if (s > (loose ? 0.12 : 0.4)) {
+        this.pending += dt * s * (loose ? 14 : 11);
         if (this.pending > 1) {
           this.pending -= 1;
           const q = this.puffs[this.puffNext]; this.puffNext = (this.puffNext + 1) % PUFFS;
-          q.x = wx + (Math.random() - 0.5) * 0.3; q.y = c.ground[i] + 0.12; q.z = wz + (Math.random() - 0.5) * 0.3;
+          q.x = wx + (Math.random() - 0.5) * 0.3; q.y = c.ground[i] + 0.12; q.floor = q.y - 0.1; q.z = wz + (Math.random() - 0.5) * 0.3;
           q.vx = dirX * v * 0.14 + (Math.random() - 0.5) * 0.8; q.vz = dirZ * v * 0.14 + (Math.random() - 0.5) * 0.8;
-          q.life = q.full = 0.9 + Math.random() * 0.9; q.size = 0.5; q.grow = 1.5 + Math.random() * 1.2; q.a = 0.34 * s; q.seed = Math.random();
+          q.life = q.full = (0.9 + Math.random() * 0.9) * (loose ? 0.55 : 1); q.size = loose ? 0.35 : 0.5; q.grow = 1.5 + Math.random() * 1.2;
+          q.a = loose ? 0.12 + 0.4 * s * loose : 0.34 * s; q.seed = Math.random(); q.white = loose; q.up = loose * (0.6 + 1.6 * Math.random()) * s;
+          if (loose) { q.vx *= 2.4; q.vz *= 2.4; }
         }
       }
     }
@@ -109,11 +116,11 @@ export class VehicleEffects {
       if (q.life <= 0) continue;
       q.life -= dt;
       const t = clamp01(q.life / q.full);
-      q.x += q.vx * dt; q.z += q.vz * dt; q.y += (0.35 + 0.5 * t) * dt; q.vx *= 1 - 1.6 * dt; q.vz *= 1 - 1.6 * dt;
+      q.x += q.vx * dt; q.z += q.vz * dt; q.y += (0.35 + 0.5 * t + q.up * t) * dt; if (q.white) q.y = Math.max(q.y - (1 - t) * 1.1 * dt, q.floor); q.vx *= 1 - 1.6 * dt; q.vz *= 1 - 1.6 * dt;
       q.size += q.grow * dt;
       const o = n * 4;
       this.puffPos[o] = q.x; this.puffPos[o + 1] = q.y + q.size * 0.3; this.puffPos[o + 2] = q.z; this.puffPos[o + 3] = q.size;
-      this.puffLook[o] = q.a * t * Math.min(1, (1 - t) * 8); this.puffLook[o + 1] = q.seed;
+      this.puffLook[o] = q.a * t * Math.min(1, (1 - t) * 8); this.puffLook[o + 1] = q.seed; this.puffLook[o + 2] = q.white;
       n++;
     }
     if (n || this.on) { this.puffGeo.attributes.puffPos.needsUpdate = this.puffGeo.attributes.puffLook.needsUpdate = true; }

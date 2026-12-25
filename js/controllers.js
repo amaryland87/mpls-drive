@@ -161,6 +161,9 @@ class ThirdPersonControllerManager {
     });
 
     // [Mpls] onBreak(collider, entity): the car went through something breakable. onVehicleChange(vehicle, colorIndex)
+    // gripScale: what the weather leaves of the tyres' grip (main.js); road: what they throw up, 'dry', 'wet' or 'snow'
+    this.gripScale = 1;
+    this.road = 'dry';
     this.onBreak = null;
     this.onVehicleChange = null;
     this.effects = new VehicleEffects(scene);
@@ -459,9 +462,9 @@ class ThirdPersonControllerManager {
       chaseHeight: 2.12
     };
     restVehicle(entity); // speed, vx, vz, angularVel, steerAngle, drift, gear, rpm, boost and the springs
-    // What stepVehicle asks of the world
+    // What stepVehicle asks of the world (grip: gripScale)
     this._carGround = (x, z) => this.getGroundHeight(x, z, 'car');
-    this._carWorld = { ground: this._carGround, collide: (c) => this.resolveHorizontalCollision(c.position, 1.35, c) };
+    this._carWorld = { ground: this._carGround, collide: (c) => this.resolveHorizontalCollision(c.position, 1.35, c), grip: 1 };
     this._carInput = { throttle: 0, steer: 0, handbrake: 0, boost: 0 };
     this.fitVehicle(entity, VEHICLES[0], 0);
     return entity;
@@ -1034,7 +1037,7 @@ class ThirdPersonControllerManager {
     // [Mpls] The bike pitches with the street under its wheels; the car stands on its springs
     this.tiltToGround(this.entities.cyclist, dt);
     this.poseCar(this.activeMode === 'car' ? dt : 0);
-    this.effects.update(dt, this.entities.car, this.entities.car.drive, this.activeMode === 'car');
+    this.effects.update(dt, this.entities.car, this.entities.car.drive, this.activeMode === 'car', this.road);
 
     // Modulate clustered vehicle & bike lights by time of day (off during Midday & Golden Hour; fade in at Dusk & Night)
     const glow = cityUniforms && cityUniforms.uInteriorGlow ? cityUniforms.uInteriorGlow.value : 0.48;
@@ -1097,6 +1100,7 @@ class ThirdPersonControllerManager {
     input.boost = +keys.boost || 0;
     c.prevX = c.position.x;
     c.prevZ = c.position.z;
+    this._carWorld.grip = this.gripScale;
     stepVehicle(c.drive, c, input, dt, this._carWorld);
     if (c.landing > 2.5) {
       this.reportCollision(c, groundCollider, 'ground', c.position.x, c.position.y, c.position.z, 0, 1, 0, c.landing * 0.6);
