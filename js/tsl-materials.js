@@ -1299,7 +1299,6 @@ function createTreeMaterial(leafAtlas, fade = null) {
     if (fade.far) keep = keep.mul(step(smoothstep(fade.far[0], fade.far[1], dist), noise));
     alpha = alpha.mul(keep);
   }
-  mat.alphaTestNode = float(0.5);
   mat.maskShadowNode = whole.greaterThan(0.5);
 
   mat.colorNode = Fn(() => {
@@ -1324,7 +1323,11 @@ function createTreeMaterial(leafAtlas, fade = null) {
     const planeBark = mix(mix(color(0x645e4b), color(0x948c73), smoothstep(0.56, 0.66, n2)), color(0x4a3f31), smoothstep(0.3, 0.22, n2));
     const bark = mix(furrowed, planeBark, step(species, 0.5)).mul(crownAO.mul(0.4).add(0.6));
 
-    return vec4(mix(bark, foliage, isLeaf), alpha);
+    // [Mpls] The leaves' edges, as three.js's alpha test has them for alpha to coverage, but never dividing by nothing: where a
+    // card is clear all over, its smoothstep(0.5, 0.5, 0) may be anything in WebGPU, and drew the whole card
+    const edge = clamp(alpha.sub(0.5).div(max(fwidth(alpha), 0.001)), 0.0, 1.0).toVar();
+    edge.lessThanEqual(0.0).discard();
+    return vec4(mix(bark, foliage, isLeaf), edge);
   })();
 
   mat.roughnessNode = mix(float(0.93), float(0.95).sub(leaf.r.mul(0.05)), isLeaf);   // [Mpls] (shinier, they mirrored the sky: teal)
@@ -2661,13 +2664,8 @@ function createWaterMaterial() {
     const hRefl = tHit.mul(tanEl); // height up the facades that this reflection sees
     const u = hit.x.add(hit.y); // runs along whichever face was hit
 
-    // Skyline heights: Midtown (60th to 28th St) & the Financial District (south of Chambers St) stand tallest
-    const midtown = smoothstep(zSt(80), zSt(60), hit.y).mul(float(1.0).sub(smoothstep(zSt(28), zSt(14), hit.y)));
-    const manhattanS = mix(float(70.0), float(215.0), max(midtown, smoothstep(4400.0, 4950.0, hit.y)));
-    // Across the rivers: the Jersey City towers (Newport to Exchange Place) & Long Island City (opposite 60th-26th St)
-    const jerseyCity = smoothstep(3300.0, 3900.0, hit.y).mul(float(1.0).sub(smoothstep(6100.0, 6500.0, hit.y))).mul(step(hit.x, 0.0));
-    const lic = smoothstep(zSt(62), zSt(57), hit.y).mul(float(1.0).sub(smoothstep(zSt(30), zSt(25), hit.y))).mul(step(0.0, hit.x));
-    const S = mix(mix(mix(float(30.0), float(120.0), max(jerseyCity, lic)), manhattanS, onIsland), float(120.0), lake);
+    // [Mpls] Skyline heights (Manhattan's districts, by its street numbers, came to smoothstep(0, 0): no water at all in WebGPU)
+    const S = mix(mix(float(30.0), float(70.0), onIsland), float(40.0), lake);
     const brightness = mix(mix(float(0.6), float(1.0), onIsland), float(0.8), lake);
 
     // Footprint on the facades (m): unresolved slopes tilt the reflection ±2σ, laterally foreshortened at grazing views

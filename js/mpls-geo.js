@@ -1020,6 +1020,45 @@ function mapShapes(data) {
 }
 
 /**
+ * [Mpls] Packs the meshes in what a tile or a piece came to ({ position, normal, ... } not indexed), in place, before they go
+ * to the page: a wall's two triangles share its corners, and the normals are bytes. Looks the same in half the memory.
+ */
+const PER = { position: 3, normal: 3, uv: 2, la: 2, paint: 3, room: 4, lit: 1, side: 2 };
+export function packMeshes(o) {
+  if (!o || typeof o !== 'object' || ArrayBuffer.isView(o)) return o;
+  if (!(o.position instanceof Float32Array && o.normal instanceof Float32Array) || o.index) {
+    if (o.constructor === Object || Array.isArray(o)) for (const v of Object.values(o)) packMeshes(v);
+    return o;
+  }
+  const n = o.position.length / 3, A = [];
+  for (const k of Object.keys(o)) {
+    const s = k === 'color' ? (o.color instanceof Uint8Array ? 4 : 3) : PER[k];
+    if (s && ArrayBuffer.isView(o[k]) && o[k].length === n * s) A.push([k, o[k], s]);
+  }
+  const from = new Uint32Array(n), index = new Uint32Array(n), P = o.position;
+  let m = 0;
+  for (let v = 0; v < n; v++) {
+    let hit = -1;
+    for (let q = m - 1; q >= 0 && q >= m - 6 && hit < 0; q--) {
+      const w = from[q];
+      if (P[v * 3] !== P[w * 3] || P[v * 3 + 1] !== P[w * 3 + 1] || P[v * 3 + 2] !== P[w * 3 + 2]) continue;
+      let same = true;
+      for (let a = 0; a < A.length && same; a++) { const [, B, s] = A[a]; for (let e = 0; e < s; e++) if (B[v * s + e] !== B[w * s + e]) { same = false; break; } }
+      if (same) hit = q;
+    }
+    if (hit < 0) { from[m] = v; hit = m++; }
+    index[v] = hit;
+  }
+  for (const [k, B, s] of A) {
+    const bytes = k === 'normal', to = bytes ? 4 : s, C = bytes ? new Int8Array(m * 4) : new B.constructor(m * s);
+    for (let q = 0; q < m; q++) for (let e = 0; e < s; e++) C[q * to + e] = bytes ? Math.round(B[from[q] * s + e] * 127) : B[from[q] * s + e];
+    o[k] = C;
+  }
+  o.index = m < 65535 ? Uint16Array.from(index) : index;
+  return o;
+}
+
+/**
  * A piece's detail: houses and garages (houses: mpls-houses.js), fences, signs and street furniture (city), streets (road, concrete, brick, walk,
  * curb, trail, paint), sign blades (signs), lamp spots ([x, z, angle, fixture] flat) and tree sites ([x, y, z, h, r] flat).
  */
@@ -1027,11 +1066,13 @@ export function buildDetail(T, atlas, signRes = 84, sidewalkAt = null, low = fal
   const G = new Geo();
   T.f.forEach((f, n) => fenceGeo(G, f, n + f[2]));
   const B = { p: [], uv: [] };
-  if (atlas) for (const s of T.s) signGeo(G, B, s, atlas);
+  const F = new Geo();                         // what a car can knock down: a mesh of its own (mpls-debris.js cuts it)
+  if (atlas) for (const s of T.s) signGeo(F, B, s, atlas);
   // [Mpls] the big buildings' cornices, shopfronts and roofs, the skyways' framing, the street furniture
   const D = nearSet(G, signRes < 60);
   for (const it of T.bl) dress(D, it);
   for (const s of T.sk) skyway(G, s, D);
+  D.G = F;
   for (const [kind, x10, z10, a100] of T.fu) furniture(D, kind, x10 / 10, z10 / 10, a100 / 100);
   const S = {
     road: new Geo(true), walk: new Geo(true), curb: new Geo(true), trail: new Geo(true), verge: new Geo(true), paint: new PaintGeo(),
@@ -1088,7 +1129,7 @@ export function buildDetail(T, atlas, signRes = 84, sidewalkAt = null, low = fal
     signs = { position, normal: flatNormals(position), uv: Float32Array.from(B.uv) };
   }
   return {
-    city: G.arrays(), houses: buildHouses(T, { groundH, PAL, sidewalkAt, low }), shopSigns: D.signs.arrays(signRes), shopGlass: D.glass.arrays(), clear: D.clear.arrays(), road: S.road.arrays(), walk: S.walk.arrays(), curb: S.curb.arrays(), trail: S.trail.arrays(), verge: S.verge.arrays(),
+    city: G.arrays(), loose: F.arrays(), houses: buildHouses(T, { groundH, PAL, sidewalkAt, low }), shopSigns: D.signs.arrays(signRes), shopGlass: D.glass.arrays(), clear: D.clear.arrays(), road: S.road.arrays(), walk: S.walk.arrays(), curb: S.curb.arrays(), trail: S.trail.arrays(), verge: S.verge.arrays(),
     concrete: S.concrete.arrays(), brick: S.brick.arrays(),
     paint: S.paint.arrays(), signs, lamps: Float32Array.from(lamps), trees: Float32Array.from(trees),
   };

@@ -34,9 +34,9 @@ const SURF_N = 512;
  * opts: { scene, renderer, base (the city data folder), tex (the facade textures), lowPower }.
  */
 export async function createCity({ scene, renderer, base, tex, lowPower = false }) {
-  const LOAD_R = lowPower ? 1500 : 2400;        // tiles this close are loaded: their big buildings, ground and collision
+  const LOAD_R = lowPower ? 1300 : 2400;        // tiles this close are loaded: their big buildings, ground and collision
   const DROP_R = LOAD_R + 600;                   // and dropped again past this
-  const DETAIL_R = lowPower ? 650 : 1000;        // houses, streets, lamps and trees within this of the camera
+  const DETAIL_R = lowPower ? 480 : 1000;        // houses, streets, lamps and trees within this of the camera
   const MAX_ANISO = renderer.getMaxAnisotropy();
 
   // (the two together, not one after the other)
@@ -540,7 +540,8 @@ export async function createCity({ scene, renderer, base, tex, lowPower = false 
   const bufferGeo = (A) => {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(A.position, 3));
-    g.setAttribute('normal', new THREE.BufferAttribute(A.normal, 3));
+    g.setAttribute('normal', A.normal instanceof Int8Array ? new THREE.BufferAttribute(A.normal, 4, true) : new THREE.BufferAttribute(A.normal, 3));
+    if (A.index) g.setIndex(new THREE.BufferAttribute(A.index, 1)); // (packMeshes, mpls-geo.js)
     if (A.uv) g.setAttribute('uv', new THREE.BufferAttribute(A.uv, 2));
     if (A.la) g.setAttribute('la', new THREE.BufferAttribute(A.la, 2, true));
     if (A.color) g.setAttribute('color', A.color instanceof Uint8Array ? new THREE.BufferAttribute(A.color, 4, true) : new THREE.BufferAttribute(A.color, 3));
@@ -551,9 +552,24 @@ export async function createCity({ scene, renderer, base, tex, lowPower = false 
     g.computeBoundingSphere();
     return g;
   };
-  const meshOf = (A, mat, cast) => {
+  // On a phone, once the graphics chip has a mesh's data, the page's own copy of it goes: a phone's browser closes a page
+  // that holds too much.
+  const held = new Set();                      // geometries with arrays still to let go
+  function release() {
+    const has = (attr) => { const d = renderer.backend.has(attr) ? renderer.backend.get(attr) : null; return !!(d && (d.buffer || d.bufferGPU)); };
+    for (const g of held) {
+      let left = 0;
+      for (const attr of [...Object.values(g.attributes), g.index]) {
+        if (!attr || !attr.array.length) continue;
+        if (has(attr)) attr.array = new attr.array.constructor(0); else left++;
+      }
+      if (!left) held.delete(g);
+    }
+  }
+  const meshOf = (A, mat, cast, keep = false) => {
     if (!A) return null;
     const m = new THREE.Mesh(bufferGeo(A), mat);
+    if (lowPower && !keep) { held.add(m.geometry); m.geometry.addEventListener('dispose', (e) => held.delete(e.target)); }
     m.castShadow = cast && !lowPower;
     m.receiveShadow = true;
     m.matrixAutoUpdate = false;
@@ -657,9 +673,11 @@ export async function createCity({ scene, renderer, base, tex, lowPower = false 
         const m = meshOf(A, mat, cast);
         if (m) out.push(m);
       }
+      const loose = meshOf(D.loose, cityMat, true, true);
+      if (loose) out.push(loose);
       if (D.houses) out.push(houses.mesh(D.houses));
       if (D.signs && t.signMat) {
-        const m = meshOf(D.signs, t.signMat, false);
+        const m = meshOf(D.signs, t.signMat, false, true);
         if (m) out.push(m);
       }
       out.push(...shops.add(D, meshOf));
@@ -792,6 +810,7 @@ export async function createCity({ scene, renderer, base, tex, lowPower = false 
       streamDetail(camera.position.x, camera.position.z);
       showBridges(camera.position.x, camera.position.z);
       showGround(camera.position.x, camera.position.z);
+      if (held.size) release();
       houses.update(camera.position);
     }
     drain(focus.x, focus.z, !tileAt(focus.x, focus.z));

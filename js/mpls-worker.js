@@ -3,7 +3,7 @@
 // them back as transferable typed arrays; then, piece by piece as the camera comes near, the houses, streets, lamps
 // and trees. The page (mpls-city.js) only wraps the arrays in geometries.
 import { roadOf, setStreets } from './mpls-streets.js';
-import { groundH, setGround, setHeroes, setPalette, buildTile, buildDetail, groundGrid, waterArrays, cityXZ, ROAD_KINDS, fitTrees, fitLamps, fitStreetside, bridgeList, bridgeMeshes, setDecks } from './mpls-geo.js';
+import { groundH, setGround, setHeroes, setPalette, buildTile, buildDetail, groundGrid, waterArrays, cityXZ, ROAD_KINDS, fitTrees, fitLamps, fitStreetside, bridgeList, bridgeMeshes, setDecks, packMeshes } from './mpls-geo.js';
 import { buildSidewalks } from './mpls-blocks.js';
 import { setCityFronts, shopsFromHouses } from './mpls-buildings.js';
 import { drawSigns, loadSignFonts } from './mpls-shops.js';
@@ -182,7 +182,7 @@ self.onmessage = async ({ data: msg }) => {
       setDecks(bridges);
       {
         // [Mpls] The decks as they're drawn, for the page to wrap (the tiles' first fetches are still on their way)
-        const cells = bridgeMeshes(bridges);
+        const cells = packMeshes(bridgeMeshes(bridges));
         self.postMessage({ type: 'bridges', cells }, buffersOf(cells));
       }
       // [Mpls] the street graph: the sidewalks, and which way the buildings face, with the shops on them (mpls-shops.js)
@@ -195,6 +195,8 @@ self.onmessage = async ({ data: msg }) => {
     }
     if (msg.type === 'tile') {
       const out = await loadTile(msg);
+      for (const p of out.pieces) { packMeshes(p.city); packMeshes(p.base); }
+      packMeshes(out.water);
       self.postMessage(out, buffersOf(out));
       return;
     }
@@ -205,6 +207,7 @@ self.onmessage = async ({ data: msg }) => {
       if (out.detail) fitLamps(out.detail, T, await sidewalks);   // [Mpls] none standing in a street
       const sg = out.detail?.shopSigns;
       if (sg) { await loadSignFonts(); sg.image = drawSigns(sg.atlas); delete sg.atlas; }
+      packMeshes(out.detail);
       self.postMessage(out, buffersOf(out));
       return;
     }

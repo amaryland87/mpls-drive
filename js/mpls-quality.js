@@ -12,7 +12,7 @@ export const levelIndex = (id) => Math.max(0, LEVELS.findIndex((l) => l.id === i
 
 /** Rendered pixels per CSS pixel for a window: as sharp as the screen can show, up to 2, within the level's budget */
 export function pixelRatio(level, w, h, screenRatio = 1, lowPower = false) {
-  const budget = level.budget * (lowPower ? 0.6 : 1), most = Math.max(1, Math.min(2, screenRatio || 1));
+  const budget = level.budget * (lowPower ? 0.45 : 1), most = Math.max(1, Math.min(2, screenRatio || 1));
   return Math.max(0.5, Math.min(most, Math.sqrt(budget / Math.max(1, w * h))));
 }
 
