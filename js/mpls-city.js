@@ -20,6 +20,7 @@ import { snowed } from './mpls-snow.js';
 import { createTreeField } from './mpls-trees.js';
 import { createStadium } from './mpls-stadium.js';
 import { ground as sharedGround } from './ground.js';
+import { createDebris } from './mpls-debris.js';
 import { createParkedCars } from './mpls-parked.js';
 import { shopLayers, windowBlinds, glossMask, createShopMaterials } from './mpls-shopmat.js';
 import { createHouses } from './mpls-house-mat.js';
@@ -794,6 +795,7 @@ export async function createCity({ scene, renderer, base, tex, lowPower = false 
     drain(focus.x, focus.z, !tileAt(focus.x, focus.z));
     stepLampLights(camera);
     trees.update(camera.position);
+    debris.update(dt, (x, z) => walkY(x, z));
   }
   /** Resolves once the tiles within r of (x, z) and the detail within detailR of it are built (the loading screen). */
   async function whenReady(x, z, r = 700, detailR = 450, onProgress = () => {}) {
@@ -849,6 +851,15 @@ export async function createCity({ scene, renderer, base, tex, lowPower = false 
     t.colliders.set(i, c);
     return c;
   }
+  const debris = createDebris(scene);
+  /** A car going (vx, vz) went through this breakable collider: what stood there flies off. */
+  function knockDown(c, vx, vz) {
+    const { cx, cz } = c.obb, y = groundH(cx, cz);
+    for (const t of ready) for (const P of t.pieces) {
+      if (P.built && Math.abs(P.cx - cx) < PIECE / 2 + 2 && Math.abs(P.cz - cz) < PIECE / 2 + 2) debris.knock(P.built, cx, cz, y, c.maxY, vx, vz);
+    }
+    trees.fell(cx, cz, vx, vz);
+  }
   const nearList = [];
   let stamp = 0;
   const stamps = new Map();
@@ -900,7 +911,7 @@ export async function createCity({ scene, renderer, base, tex, lowPower = false 
 
   return {
     MAP, index, nearBuildings, bounds: { x0, x1, z0, z1 }, bridges, tiles, ready, worker,
-    groundH, deckAt, surfaceY, walkY, surfaceAt, nearColliders, tileAt, update, whenReady,
+    groundH, deckAt, surfaceY, walkY, surfaceAt, nearColliders, knockDown, tileAt, update, whenReady,
     /** Start on the tiles round (x, z) now, ahead of whenReady: the worker gets on with them while the page is busy. */
     prefetch(x, z) { stream(x, z, 6); },
     setLampLightCount(n) { lampLightCount = clamp(n, 0, LAMP_LIGHTS); },

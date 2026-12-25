@@ -342,6 +342,7 @@ async function initApp() {
     selectCamera(CAMERA_PRESETS[(idx + step + n) % n].id, true);
   }
 
+  controllerManager.onBreak = (c, e) => city.knockDown(c, Math.sin(e.heading) * e.speed + (e.vx || 0), Math.cos(e.heading) * e.speed + (e.vz || 0));
   // The city streams in about 2.5 km round you, so a little more haze than NYC's hides where it ends
   const HAZE = 0.00055;
   const weather = createWeather({ scene, lighting: lightingSystem, lowPower: LOW_POWER });

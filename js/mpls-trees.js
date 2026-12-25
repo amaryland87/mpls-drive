@@ -152,6 +152,17 @@ export function createTreeField(opts = {}) {
   return {
     group,
     add(key, sites) { if (sites.length) { pieces.set(key, plant(sites)); dirty = true; } },
+    /** [Mpls] The sapling at (x, z), run over by something going (vx, vz), lies down that way. */
+    fell(x, z, vx, vz) {
+      const v = Math.hypot(vx, vz) || 1;
+      for (const P of pieces.values()) for (let i = 0; i < P.N; i++) {
+        if (Math.hypot(P.pos[i * 3] - x, P.pos[i * 3 + 2] - z) > 0.4) continue;
+        const m = new THREE.Matrix4().fromArray(P.mats, i * 16), at = new THREE.Vector3().setFromMatrixPosition(m);
+        const lie = new THREE.Matrix4().makeRotationAxis(new THREE.Vector3(vz / v, 0, -vx / v), 1.45);
+        m.setPosition(0, 0, 0).premultiply(lie).setPosition(at.x, at.y + 0.2, at.z).toArray(P.mats, i * 16);
+        dirty = true;
+      }
+    },
     remove(key) { if (pieces.delete(key)) dirty = true; },
     update,
   };
