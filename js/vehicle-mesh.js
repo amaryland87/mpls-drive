@@ -304,6 +304,101 @@ class Skin {
     return this;
   }
 
+  /**
+   * Drops the vertices the cuts left behind that change nothing you would see: each is slid onto a neighbour when that
+   * moves the surface less than `eps` metres and its shading less than `tol` (radians, about). The edges between
+   * materials keep their course. same(tag): what a tag ends up made of; tags of one material merge.
+   */
+  simplify(eps, tol, same = (tag) => tag, passes = 4) {
+    const { p, n, t } = this, V = this.vertexCount, T = this.g.length;
+    const ids = new Map(), mat = new Int32Array(T);
+    for (let k = 0; k < T; k++) { const m = same(this.g[k]); if (!ids.has(m)) ids.set(m, ids.size); mat[k] = m == null || m === false ? -1 : ids.get(m); }
+    const faces = Array.from({ length: V }, () => []);
+    const dead = new Uint8Array(T);
+    for (let k = 0; k < T; k++) for (let i = 0; i < 3; i++) faces[t[k * 3 + i]].push(k);
+    const N = [0, 0, 0];
+    const normal = (a, b, c) => {
+      const ux = p[b * 3] - p[a * 3], uy = p[b * 3 + 1] - p[a * 3 + 1], uz = p[b * 3 + 2] - p[a * 3 + 2];
+      const vx = p[c * 3] - p[a * 3], vy = p[c * 3 + 1] - p[a * 3 + 1], vz = p[c * 3 + 2] - p[a * 3 + 2];
+      N[0] = uy * vz - uz * vy; N[1] = uz * vx - ux * vz; N[2] = ux * vy - uy * vx;
+      return Math.hypot(N[0], N[1], N[2]);
+    };
+    for (let pass = 0; pass < passes; pass++) {
+      let gone = 0;
+      for (let u = 0; u < V; u++) {
+        const F = faces[u] = faces[u].filter((k) => !dead[k]);
+        if (!F.length) continue;
+        // its neighbours, and which of them lie along an edge between materials (or the skin's own edge)
+        const edge = new Map();
+        for (const k of F) {
+          const i = t[k * 3] === u ? 0 : t[k * 3 + 1] === u ? 1 : 2, b = t[k * 3 + (i + 1) % 3], c = t[k * 3 + (i + 2) % 3];
+          for (const v of [b, c]) { const e = edge.get(v); if (!e) edge.set(v, [1, mat[k], false]); else { e[0]++; if (e[1] !== mat[k]) e[2] = true; } }
+        }
+        const rim = [];
+        for (const [v, e] of edge) if (e[0] !== 2 || e[2]) rim.push(v);
+        if (rim.length && rim.length !== 2) continue; // a corner stays
+        const ux = p[u * 3], uy = p[u * 3 + 1], uz = p[u * 3 + 2];
+        let best = -1, bestCost = Infinity;
+        for (const v of rim.length ? rim : edge.keys()) {
+          if (rim.length) { // straight on along the edge, or not at all
+            const o = rim[0] === v ? rim[1] : rim[0];
+            const ax = p[v * 3] - p[o * 3], ay = p[v * 3 + 1] - p[o * 3 + 1], az = p[v * 3 + 2] - p[o * 3 + 2], l = Math.hypot(ax, ay, az) || 1;
+            const bx = ux - p[o * 3], by = uy - p[o * 3 + 1], bz = uz - p[o * 3 + 2];
+            if (Math.hypot(by * az - bz * ay, bz * ax - bx * az, bx * ay - by * ax) / l > eps * 0.7) continue;
+          }
+          let cost = 0, ok = true;
+          let covers = false;
+          for (const k of F) {
+            const a = t[k * 3], b = t[k * 3 + 1], c = t[k * 3 + 2];
+            if (a === v || b === v || c === v) continue;
+            const l0 = normal(a, b, c), x = N[0], y = N[1], z = N[2];
+            const A = a === u ? v : a, B = b === u ? v : b, C = c === u ? v : c;
+            const l1 = normal(A, B, C);
+            const long = Math.max(this.dist2(A, B), this.dist2(B, C), this.dist2(C, A));
+            if (l1 < 1e-9 || l1 < long * 0.012) { ok = false; break; }
+            if (l0 > 1e-10 && (x * N[0] + y * N[1] + z * N[2]) < l0 * l1 * 0.8) { ok = false; break; }
+            // how far the old place is off the new surface, and off its shading where it lies in it
+            const d = Math.abs((ux - p[v * 3]) * N[0] + (uy - p[v * 3 + 1]) * N[1] + (uz - p[v * 3 + 2]) * N[2]) / l1;
+            if (d > eps) { ok = false; break; }
+            cost = Math.max(cost, d);
+            const q = [A, B, C].map((_, i, r) => {
+              const g = r[(i + 1) % 3] * 3, h = r[(i + 2) % 3] * 3;
+              const gx = p[g] - ux, gy = p[g + 1] - uy, gz = p[g + 2] - uz, hx = p[h] - ux, hy = p[h + 1] - uy, hz = p[h + 2] - uz;
+              return ((gy * hz - gz * hy) * N[0] + (gz * hx - gx * hz) * N[1] + (gx * hy - gy * hx) * N[2]) / (l1 * l1);
+            });
+            if (Math.min(...q) > -0.02) {
+              covers = true;
+              const m = [0, 1, 2].map((o) => n[A * 3 + o] * q[0] + n[B * 3 + o] * q[1] + n[C * 3 + o] * q[2]), l = Math.hypot(...m) || 1;
+              if (Math.hypot(m[0] / l - n[u * 3], m[1] / l - n[u * 3 + 1], m[2] / l - n[u * 3 + 2]) > tol) { ok = false; break; }
+            }
+          }
+          if (!ok) continue;
+          if (!covers) { const o = v * 3; if (Math.hypot(n[o] - n[u * 3], n[o + 1] - n[u * 3 + 1], n[o + 2] - n[u * 3 + 2]) > tol * 2) continue; }
+          cost += Math.sqrt(this.dist2(u, v)) * 0.01;
+          if (cost < bestCost) { bestCost = cost; best = v; }
+        }
+        if (best < 0) continue;
+        // no folding: the two may share only the triangles between them
+        let shared = 0;
+        const mine = new Set(edge.keys()), seen = new Set();
+        for (const k of faces[best]) if (!dead[k]) for (let i = 0; i < 3; i++) { const v = t[k * 3 + i]; if (v !== u && v !== best && mine.has(v) && !seen.has(v)) { seen.add(v); shared++; } }
+        if (shared !== edge.get(best)[0]) continue;
+        for (const k of F) {
+          if (t[k * 3] === best || t[k * 3 + 1] === best || t[k * 3 + 2] === best) { dead[k] = 1; continue; }
+          for (let i = 0; i < 3; i++) if (t[k * 3 + i] === u) t[k * 3 + i] = best;
+          faces[best].push(k);
+        }
+        faces[u] = [];
+        gone++;
+      }
+      if (gone < V * 0.004) break;
+    }
+    const nt = [], ng = [];
+    for (let k = 0; k < T; k++) if (!dead[k]) { nt.push(t[k * 3], t[k * 3 + 1], t[k * 3 + 2]); ng.push(this.g[k]); }
+    this.t = nt; this.g = ng;
+    return this;
+  }
+
   /** The point of the skin at (u, v) of `map`, with its normal, or null. */
   sample(map, u, v, tags = null, zone = null) {
     const { p, n, t, g, w: along } = this;

@@ -101,7 +101,7 @@ function settle(d, c, ground) {
 /**
  * Moves the vehicle on by dt seconds.
  * input: { throttle -1..1, steer -1..1 (left +), handbrake 0..1, boost 0..1 }
- * env: { ground(x, z) -> height under a point, collide(c) after every short step }
+ * env: { ground(x, z) -> height under a point, collide(c) after every short step, grip: 1 on a dry road, less in the wet and on snow }
  */
 function stepVehicle(d, c, input, dt, env) {
   if (!c.ground) { if (c.boosting === undefined) restVehicle(c); settle(d, c, env.ground); }
@@ -115,6 +115,7 @@ function step(d, c, input, dt, env) {
   const sin = Math.sin(c.heading), cos = Math.cos(c.heading);
   let u = c.speed + c.vx * sin + c.vz * cos, v = c.vx * cos - c.vz * sin, r = c.angularVel;
   const throttle = input.throttle, hand = input.handbrake || 0;
+  const wet = env.grip ?? 1, grip = d.grip * wet;
   const au = Math.abs(u);
   const onFront = ((c.contact[0] > 0) + (c.contact[1] > 0)) / 2, onRear = ((c.contact[2] > 0) + (c.contact[3] > 0)) / 2;
 
@@ -138,7 +139,7 @@ function step(d, c, input, dt, env) {
   // The weight moves back under power and forward under the brakes, and the grip with it
   const shift = clamp((c.accelZ * d.cg) / (G * d.wheelbase), -0.22, 0.22);
   const loadF = d.front - shift, loadR = 1 - d.front + shift;
-  const maxF = d.grip * loadF * onFront, maxR = d.grip * loadR * onRear;
+  const maxF = grip * loadF * onFront, maxR = grip * loadR * onRear;
   let fxF = push * d.driven[0], fxR = push * d.driven[1];
   // more than the tyres hold: the driven wheels spin
   const spinF = Math.max(0, Math.abs(fxF) - maxF * 0.95), spinR = Math.max(0, Math.abs(fxR) - maxR * 0.95);
@@ -146,13 +147,13 @@ function step(d, c, input, dt, env) {
   const spinning = clamp((spinF + spinR) / 2.5, 0, 1) * (throttle > 0.7 ? 1 : 0);
   c.wheelspin += (spinning - c.wheelspin) * (1 - Math.exp(-(spinning > c.wheelspin ? 12 : 5) * dt));
   let slow = 0;
-  if (braking) slow = Math.min(Math.abs(throttle) * d.brake, d.grip * 1.02) * (onFront + onRear) / 2;
+  if (braking) slow = Math.min(Math.abs(throttle) * d.brake * wet, grip * 1.02) * (onFront + onRear) / 2;
   else if (!throttle) slow = d.coast * (onFront + onRear) / 2;
-  slow += d.rolling + (hand ? hand * 4.2 * onRear : 0);
+  slow += d.rolling + (hand ? hand * 4.2 * wet * onRear : 0);
   const drag = d.drag * u * au * (c.boosting ? 0.72 : 1);
 
   // ---- steering: full lock to park, just enough to use the tyres at speed; it helps to catch a slide
-  const turn = d.wheelbase * d.grip * 1.12;
+  const turn = d.wheelbase * grip * (1.12 + 0.35 * (1 - wet)); // (on snow the wheels can be turned further than they bite)
   const most = Math.min(d.lock, Math.atan(turn / Math.max(1, u * u)) + 0.055);
   const slide = au > 4 && u > 0 ? Math.atan2(v, u) : 0;
   const assist = clamp(slide * (hand ? 0.35 : 0.75), -0.5, 0.5);
@@ -167,7 +168,7 @@ function step(d, c, input, dt, env) {
   const slipR = Math.atan2(Math.abs(vR), Math.max(1.5, au)), slipF = Math.atan2(Math.abs(vF), Math.max(1.5, Math.abs(uF)));
   const hold = throttle > 0.35 && slipR > 0.14 && c.drift > 0.25 ? 0.6 : 0;
   const driftTo = au < 3 || !onRear ? 0 : hand ? hand : hold;
-  c.drift += (driftTo - c.drift) * (1 - Math.exp(-(driftTo > c.drift ? 10 : 2) * dt));
+  c.drift += (driftTo - c.drift) * (1 - Math.exp(-(driftTo > c.drift ? 10 : 2 * wet * wet) * dt)); // snow takes its time to let go
   const share = (fx, max) => (max > 0 ? Math.sqrt(Math.max(0.16, 1 - (fx / max) ** 2)) : 0); // what driving or braking leaves for turning
   const brakeF = braking ? slow * 0.6 * 0.62 : 0, brakeR = braking ? slow * 0.4 * 0.62 : 0;
   const powerSlide = d.drive === 'fwd' ? 0 : c.wheelspin * 0.32 * d.tail;
@@ -186,8 +187,8 @@ function step(d, c, input, dt, env) {
   r += ((d.a * (fyF * cd + fxF * sd) - d.b * fyR) / iz) * dt;
   // stability control: takes off yaw the front wheels did not ask for; it lets go for a slide on purpose
   if (onFront + onRear > 0) {
-    const asked = clamp((u * Math.tan(clamp(c.steerAngle, -most, most))) / d.wheelbase, -d.grip / Math.max(3, au), d.grip / Math.max(3, au));
-    r += (asked * (1 + 0.9 * c.drift) - r) * (1 - Math.exp(-(3.4 - 2.4 * c.drift) * dt));
+    const asked = clamp((u * Math.tan(clamp(c.steerAngle, -most, most))) / d.wheelbase, -grip / Math.max(3, au), grip / Math.max(3, au));
+    r += (asked * (1 + 0.9 * c.drift) - r) * (1 - Math.exp(-(3.4 * wet - 2.4 * wet * c.drift) * dt));
     if (Math.abs(slide) > 0.75 && u > 0) r += slide * 2.6 * dt * (hand ? 0.4 : 1); // never quite round
   } else r *= 1 - 0.3 * dt;
   let nu = u + ax * dt;

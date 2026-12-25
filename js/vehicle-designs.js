@@ -537,7 +537,7 @@ const van = {
     b.door([[1.9, 1.26], [1.95, 0.8], [1.6, 0.5], [0.86, 0.5], [0.86, 1.28]]);
     b.gap('side', [[0.84, 0.5], [-0.35, 0.5]], 0.005, undefined, true); b.gap('side', [[-0.35, 0.5], [-0.35, 1.28]], 0.005, undefined, true);
     b.handle(1.0, 1.1, { mat: 'clad' }); b.handle(0.72, 1.1, { mat: 'clad' });
-    b.windows({ end: [[0.9, 1.2], [0.9, 2.2]], front: { side: 0.06, top: 0.1 }, back: { side: 0.12, top: 5, bottom: 0.0 }, frame: 0.12, sill: 0.06, surround: 0.1 });
+    b.windows({ end: [[0.9, 1.2], [0.9, 2.2]], front: { side: 0.06, top: 0.1 }, back: false, frame: 0.12, sill: 0.06, surround: 0.1 });
     b.mirror(1.72, { size: [0.1, 0.16, 0.07], out: 0.14, mat: 'clad', y: 1.38 });
     b.plates(0.56, 0.74);
   },

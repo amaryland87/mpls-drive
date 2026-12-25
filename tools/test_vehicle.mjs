@@ -11,11 +11,11 @@ const flat = () => 0;
 const start = (d, ground = flat) => { const c = restVehicle({ position: { x: 0, y: 0, z: 0 }, heading: 0, contact: [0, 0, 0, 0] }); settle(d, c, ground); return c; };
 const none = { throttle: 0, steer: 0, handbrake: 0, boost: 0 };
 /** Drives until done(c, t) or the time is up. input: an object or (t, c) => object. */
-function drive(d, c, input, seconds, { fps = 60, ground = flat, done = null, each = null } = {}) {
+function drive(d, c, input, seconds, { fps = 60, ground = flat, grip = 1, done = null, each = null } = {}) {
   const dt = 1 / fps;
   let t = 0;
   while (t < seconds - 1e-9) {
-    stepVehicle(d, c, { ...none, ...(typeof input === 'function' ? input(t, c) : input) }, dt, { ground });
+    stepVehicle(d, c, { ...none, ...(typeof input === 'function' ? input(t, c) : input) }, dt, { ground, grip });
     t += dt;
     if (each) each(c, t);
     if (done && done(c, t)) return t;
@@ -71,6 +71,18 @@ for (const v of VEHICLES) {
   });
   const spread = Math.max(...ends.map((q) => Math.hypot(q.position.x - ends[1].position.x, q.position.z - ends[1].position.z)));
   check(v.id + ' same at any frame rate', spread < 14, spread.toFixed(1) + ' m apart');
+
+  // falling snow (grip 0.6): longer to stop, slides sooner, and still comes home from a full-lock corner and a handbrake turn
+  const dryStop = stop;
+  c = start(d); c.speed = 60 * MPH;
+  drive(d, c, { throttle: -1 }, 20, { grip: 0.6, done: (q) => q.speed <= 0.3 });
+  check(v.id + ' brakes on snow', c.position.z > dryStop * 1.3 && c.position.z < dryStop * 2.2, c.position.z.toFixed(0));
+  for (const hand of [0, 1]) {
+    c = start(d); c.speed = 35 * MPH;
+    drive(d, c, (t) => (t < 1 ? { throttle: 0.6, steer: 1, handbrake: hand } : { throttle: 0.5 }), 6, { grip: 0.6 });
+    const left = Math.abs(Math.atan2(c.vx * Math.cos(c.heading) - c.vz * Math.sin(c.heading), Math.abs(c.speed)));
+    check(`${v.id} drivable on snow (${hand ? 'handbrake' : 'steering'})`, left < 0.15 && c.speed > 2, `${left.toFixed(2)} ${c.speed.toFixed(1)}`);
+  }
 
   // a 12 cm kerb at 30 mph: the body rises over it, never a jump between frames, and no wheel under the ground
   for (const fps of [20, 60, 144]) {
