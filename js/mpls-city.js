@@ -844,6 +844,7 @@ export async function createCity({ scene, renderer, base, tex, lowPower = false 
       minX: cx - ex, maxX: cx + ex, minZ: cz - ez, maxZ: cz + ez, minY: -1e4, maxY: S.h[i],
       obb: { cx, cz, hx, hz, cs: ux, sn: -uz }, _order: (t.i * 64 + t.j) * 4194304 + i,
       post: L <= 0.01,                      // a tree trunk or a post, not a wall (controllers.js: the car stops against it)
+      breakable: L <= 0.01 && S.h[i] - groundH(cx, cz) < 4.2, // signs, bins, hydrants, mailboxes, saplings: a car knocks them down (onBreak)
     };
     t.colliders.set(i, c);
     return c;

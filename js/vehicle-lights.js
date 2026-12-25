@@ -12,14 +12,16 @@ const HEADLIGHTS = {
   decay: 2,
   pitch: 0.145,
   toeOut: 0.005,
-  noseOffset: 0.08
+  noseOffset: 0.08,
+  // [Mpls] the player's own reach further and wider: many streets, alleys and parkways here have no lamps
+  own: { intensity: 3400, distance: 80, angle: 0.4, pitch: 0.05 }
 };
 
 function createVehicleHeadlight() {
   return new THREE.SpotLight(HEADLIGHTS.color, 0, HEADLIGHTS.distance, HEADLIGHTS.angle, HEADLIGHTS.penumbra, HEADLIGHTS.decay);
 }
 
-function placeVehicleHeadlight(spot, spec, side, matrix = null) {
+function placeVehicleHeadlight(spot, spec, side, matrix = null, pitch = HEADLIGHTS.pitch) {
   const x = side * spec.headlight[0];
   const y = spec.headlight[1];
   const z = spec.zFront + HEADLIGHTS.noseOffset;
@@ -27,7 +29,7 @@ function placeVehicleHeadlight(spot, spec, side, matrix = null) {
   spot.position.set(x, y, z);
   // The upper cone edge stays just below the vehicle's horizon. A soft circular cone approximates a low beam;
   // it is not a projector cutoff. Aim relative to the chassis so bumps, banking and highway slopes carry the beam.
-  spot.target.position.set(x + side * aim * HEADLIGHTS.toeOut, y - aim * Math.tan(HEADLIGHTS.pitch), z + aim);
+  spot.target.position.set(x + side * aim * HEADLIGHTS.toeOut, y - aim * Math.tan(pitch), z + aim);
   if (matrix) {
     spot.position.applyMatrix4(matrix);
     spot.target.position.applyMatrix4(matrix);

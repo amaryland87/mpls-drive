@@ -736,6 +736,8 @@ async function initApp() {
 
     // Update 3rd-person controllers, camera, signals, traffic & vehicle collisions, building LODs, and dynamic shadow focus
     gamepadControls.update(dt);
+    controllerManager.gripScale = weather.grip; // (vehicle-drive.js, vehicle-effects.js)
+    controllerManager.road = weather.season === 'winter' ? 'snow' : weather.sky === 'wet' ? 'wet' : 'dry';
     controllerManager.update(dt, elapsed);
     keepDry();
     cameraSystem.update(dt, elapsed);
