@@ -299,7 +299,7 @@ class Build {
     const prof = [[cs.z1 - 0.13, yd + 0.02], [zd + 0.22, yd + 0.045], [zd + 0.06, yd + 0.03], [zd, yd - 0.02], [zd + 0.02, yd - 0.09], [zd + 0.08, yd - 0.12], [zd + 0.14, yd - 0.3]];
     m.sheet(prof.map(([z, y]) => [0, 0.35, 0.7, 1].map((f) => [w * f, y, z])), trim, { mirror: true });
     // the cowl: closes the gap from the dash to the foot of the windscreen
-    m.sheet([[zd + 0.2, yd + 0.04, w], [cs.z1 - 0.05, cs.cut(cs.z1 - 0.05).ty - 0.012, cs.cut(cs.z1 - 0.05).beltX - 0.03]].map(([z, y, X]) => [0, 0.35, 0.7, 1].map((f) => [X * f, y, z])), 'dark', { mirror: true, two: true });
+    m.sheet([[zd + 0.2, yd + 0.04, w], [cs.z1 - 0.12, cs.cut(cs.z1 - 0.12).ty - 0.02, cs.cut(cs.z1 - 0.12).beltX - 0.03], [cs.z1 - 0.02, cs.cut(cs.z1 - 0.02).ty + 0.004, cs.cut(cs.z1 - 0.02).beltX - 0.03]].map(([z, y, X]) => [0, 0.35, 0.7, 1].map((f) => [X * f, y, z])), 'dark', { mirror: true, two: true });
     m.sheet([[[0, y0, cs.z1 - 0.13], [inX(cs.z1 - 0.13), y0, cs.z1 - 0.13]], [[0, yd + 0.03, cs.z1 - 0.13], [inX(cs.z1 - 0.13), yd + 0.03, cs.z1 - 0.13]]], 'dark', { mirror: true });
     m.box([0, yd - 0.075, zd + 0.03], [w * 0.97, 0.012, 0.02], 'silver', { r: 0.006 });
     m.box([x, yd + 0.045, zd + 0.06], [0.17, 0.035, 0.05], trim, { r: 0.02, taper: [0.8, 0.7] });
