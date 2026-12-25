@@ -342,24 +342,24 @@ function steps(m, H, s, d, y, w, rail) {
   return end;
 }
 /** The concrete walk from a door's steps out to the sidewalk (or a driveway to the alley), lying on the lawn. */
-function walk(m, s, d, w, sidewalkAt, reach) {
+function walk(m, s, d, w, sidewalkAt, reach, least = 0) {
   if (!sidewalkAt) return;
-  let end = 0;
+  let end = least;                                              // (as far as this if there's nothing to meet)
   for (let q = d + 0.4; q < d + reach; q += 0.35) {
     if (sidewalkAt(m.ox + m.tx * s + m.nx * q, m.oz + m.tz * s + m.nz * q)) { end = q; break; }
   }
   if (!end) return;
-  m.fine = 1;
+  m.fine = least ? 0 : 1;
   const n = Math.max(1, Math.round((end - d) / 3)), a = s - w / 2, b = s + w / 2, k0 = m.nv;
   m.room(n * 2 + 2, n * 6);
   for (let i = 0; i <= n; i++) {
     const q = d + (end + 0.05 - d) * i / n;
     for (const x of [a, b]) m.vert(x, Math.max(m.ground(x, q), m.ground(x + (x === a ? 0.3 : -0.3), q)) + 0.045, q, 0, 1, 0, (x - a) / 1.5, -q / 1.3, L.concrete, CONCRETE, 0.95);
   }
-  const I = m.idx[1];
+  const f = m.fine, I = m.idx[f];
   for (let i = 0; i < n; i++) {
     const k = k0 + i * 2;
-    for (const v of [k, k + 2, k + 3, k, k + 3, k + 1]) I[m.ni[1]++] = v;
+    for (const v of [k, k + 2, k + 3, k, k + 3, k + 1]) I[m.ni[f]++] = v;
   }
   m.fine = 0;
 }
@@ -1044,7 +1044,7 @@ function garageGeo(m, g, env) {
   }
   // The apron out to the alley, or the drive to the street
   const last = list[list.length - 1], span = last[0] * 2 + last[1] + 0.5;
-  walk(m, 0, 0, span, env.sidewalkAt, 9);
+  walk(m, 0, 0, span, env.pavedAt, 9, 3.2);
   // a side door and a window towards the house
   for (const k of [1, 3]) {
     if (R() < 0.5) continue;
@@ -1059,6 +1059,15 @@ export function buildHouses(T, env) {
   const m = new Mesh(env.groundH, 1024 + T.h.length * 950 + T.g.length * 160);
   m.low = !!env.low;
   for (const h of T.h) houseGeo(m, h, env);
-  for (const g of T.g) garageGeo(m, g, env);
+  // Where a garage's apron ends: at a street or its sidewalk, or at one of the alleys OpenStreetMap has (paths 4.2 m wide)
+  const alleys = [];
+  for (const r of T.rd || []) if (r[1] === 42 && r[0] === 14) {
+    for (let k = 7; k + 3 < 7 + r[6] * 2; k += 2) alleys.push([r[k] / 10, r[k + 1] / 10, r[k + 2] / 10, r[k + 3] / 10]);
+  }
+  const pavedAt = env.sidewalkAt && ((x, z) => env.sidewalkAt(x, z) || alleys.some(([ax, az, bx, bz]) => {
+    const dx = bx - ax, dz = bz - az, t = clamp(((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1), 0, 1);
+    return Math.hypot(x - ax - dx * t, z - az - dz * t) < 2;
+  }));
+  for (const g of T.g) garageGeo(m, g, { ...env, pavedAt });
   return m.arrays();
 }

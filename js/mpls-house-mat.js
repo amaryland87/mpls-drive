@@ -3,7 +3,7 @@
 // FINE_R only the core of a piece is drawn: walls, roofs, windows, porches, and not the steps, railings and shrubs.
 import * as THREE from 'three/webgpu';
 import {
-  texture, uv, attribute, vertexColor, float, vec2, vec3, mix, smoothstep, step, max, floor, fract, sin,
+  texture, uv, attribute, vertexColor, float, vec2, vec3, mix, smoothstep, step, max, min, floor, fract, sin,
   dot, round, normalMap, fwidth,
 } from 'three/tsl';
 import { cityUniforms, evaluateApartmentInterior } from './tsl-materials.js';
@@ -49,11 +49,12 @@ export function createHouses({ tex, lowPower = false, anisotropy = 4 }) {
   // Behind the glass, a room (tsl-materials.js), dark or lit as the worker drew lots for it, and often a blind part way down
   const cell = vec2(own, floor(own.div(17)));
   const room = evaluateApartmentInterior(cell.x.add(at.x).mul(2.6), cell.y.add(at.y).mul(3.4), at, cell, 2.6, 3.4, own.mul(0.37), 0.8, step(0.4, lit), vec2(fwidth(P.x), fwidth(P.y)));
+  const seen = min(room.xyz, vec3(1));                       // (its ceiling lamp is too bright to look at by day)
   const drop = hash(3.1).mul(0.95).sub(0.3).mul(step(18.5, layer));      // how far the blind is down: none in a third of them, none on a door
   const edge = fwidth(at.y).add(0.004), blind = smoothstep(float(1).sub(drop).sub(edge), float(1).sub(drop).add(edge), at.y).mul(step(0.12, drop));
   const cloth = mix(vec3(0.8, 0.76, 0.66), vec3(0.72, 0.74, 0.74), step(0.5, hash(7.7)));
   const wall = t.rgb.mul(mix(vertexColor().rgb, vec3(1), plain));
-  const inside = mix(room.xyz.mul(0.42), cloth.mul(0.5), blind);
+  const inside = mix(seen.mul(0.42), cloth.mul(0.5), blind);
   const lamp = float(1).sub(unit).mul(lit).mul(lit);
   mat.colorNode = mix(wall, mix(t.rgb.mul(0.5), inside, 0.75), pane).mul(la.y);
   mat.roughnessNode = mix(mix(float(0.9), float(0.55), unit.add(step(8.5, layer).mul(step(layer, 9.5))).min(1)), 0.07, glass);
@@ -61,7 +62,7 @@ export function createHouses({ tex, lowPower = false, anisotropy = 4 }) {
   const nxy = nrm.rg.mul(2).sub(1);
   mat.normalNode = normalMap(vec3(nrm.rg, max(float(1).sub(dot(nxy, nxy)), 0).sqrt().mul(0.5).add(0.5)), vec2(1, 1));
   const warm = vec3(1.0, 0.72, 0.4);
-  mat.emissiveNode = mix(room.xyz.mul(room.w), cloth.mul(warm).mul(0.55), blind).mul(pane).mul(step(0.4, lit)).mul(cityUniforms.uInteriorGlow).mul(0.8)
+  mat.emissiveNode = mix(min(room.xyz, vec3(1.6)).mul(room.w), cloth.mul(warm).mul(0.55), blind).mul(pane).mul(step(0.4, lit)).mul(cityUniforms.uInteriorGlow).mul(0.8)
     .add(wall.mul(warm).mul(lamp).mul(night).mul(3.2));
 
   const near = new Set(), eye = new THREE.Vector3(NaN, 0, 0);      // (nowhere yet: everything's drawn)
