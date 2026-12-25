@@ -12,7 +12,7 @@ const clamp01 = (t) => Math.max(0, Math.min(1, t));
 const smooth = (a, b, x) => { const t = clamp01((x - a) / (b - a)); return t * t * (3 - 2 * t); };
 
 // What the lamps do (the material lights them, mpls-vehicles.js)
-const LAMP = { HEAD: 1, DRL: 2, TAIL: 3, BRAKE: 4, TURN: 5, REVERSE: 6, SIGN: 7, SCREEN: 8, AMBER: 9, RED: 10, BLUE: 11 };
+const LAMP = { HEAD: 1, DRL: 2, TAIL: 3, BRAKE: 4, TURN: 5, REVERSE: 6, SIGN: 7, SCREEN: 8, AMBER: 9, RED: 10, BLUE: 11, CABIN: 12 };
 
 // Materials: colour, how much of the car's own paint, roughness, metalness, lamp and its strength
 const MAT = {
@@ -60,7 +60,9 @@ const MAT = {
   navy: { c: 0x0b2d6b, r: 0.26, m: 0.15 },
   redPaint: { c: 0xb0121a, r: 0.24, m: 0.1 },
   darkGlass: { c: 0x07090b, r: 0.06, m: 0.35 }, // the windows of cars too far off to look into
-  decal: { c: 0xffffff, r: 0.4 },
+  bus: { c: 0x26313a, r: 0.05, m: 0.65, lamp: LAMP.CABIN, k: 1 }, // a bus's windows, lit from inside after dark
+  salt: { c: 0xd4d7da, r: 0.95 },
+  decal: { c: 0xffffff, r: 0.26, m: 0.1 },
   decalLit: { c: 0xffffff, r: 0.4, lamp: LAMP.SIGN, k: 1 },
   // see-through: colour, opacity
   glass: { c: 0x0b1210, a: 0.5, r: 0.03 },

@@ -1,7 +1,8 @@
 // The vehicles' designs: each one's proportions, and what makes its face, its back and its trim. None copies a real
 // model or carries a maker's name. Curves are [z, value] points along the car (z = 0 midway, + ahead); nose and tail
 // entries round a curve into the tip: [length, value at the tip, exponent].
-import { Build, PAINTED, smooth } from './vehicle-build.js';
+import { Build, PAINTED, PICTURES, lampCube, lampRound, smooth } from './vehicle-build.js';
+import { bus, plow, ambulance } from './vehicle-heavies.js';
 
 // ---------------------------------------------------------------- compact crossover
 
@@ -56,7 +57,7 @@ const crossover = {
     b.names.pocket = 'paint';
     if (b.fine) b.h.recess('pocket', () => [0, 0, 0.022], 'paint');
     b.strip('rear', [[-0.42, 0.43], [0.42, 0.43]], 0.022, 0.014, 'silver', { out: 0.0, n: 8, mirror: false });
-    b.exhaust(0.55, 0.37, -2.24, 0.034, 'chrome', 1.5);
+    b.exhaust(0.55, 0.385, -2.17, 0.034, 'chrome', 1.5);
     b.gap('rear', [[0.86, 1.04], [0.86, 0.9], [0.78, 0.68], [0.72, 0.605], [0, 0.6]]);
     // doors, bonnet
     b.door([[0.87, 1.14], [0.9, 0.76], [0.84, 0.44], [-0.16, 0.44], [-0.16, 1.16]]);
@@ -70,47 +71,6 @@ const crossover = {
     b.interior({ rows: [[-0.18, 2], [-1.05, 3]] });
     b.spoiler({ z0: -1.62, z1: -1.92 });
   },
-};
-
-/** One of a row of small square LED projectors behind a lamp's cover. */
-function lampCube(b, where, u, v, w, h, depth = 0.04) {
-  const p = b.detail ? b.on(where, [[u, v]], 0)[0] : null;
-  if (!p) return;
-  const f = where === 'front' ? 1 : -1;
-  if (!b.fine) { b.m.box([p[0], p[1], p[2] - 0.004 * f], [w, h, 0.01], 'lens', { r: 0, mirror: true }); return; }
-  b.m.box([p[0], p[1], p[2] - f * (depth + 0.02)], [w, h, 0.03], 'housing', { r: 0.006, mirror: true });
-  b.m.box([p[0], p[1], p[2] - f * depth], [w * 0.8, h * 0.72, 0.016], 'lens', { r: 0.012, mirror: true });
-}
-
-/** A projector: a dark barrel with a glass eye, sunk behind the lamp's cover. */
-function lampPod(b, where, u, v, r, { mat = 'lens', depth = 0.045, ring = 'reflector' } = {}) {
-  const p = b.detail ? b.on(where, [[u, v]], 0)[0] : null;
-  if (!p) return;
-  const f = where === 'front' ? 1 : -1;
-  if (!b.fine) { b.m.cylinder([p[0], p[1], p[2] + f * 0.002], r, 0.006, 'z', mat, { seg: 8, mirror: true }); return; }
-  const z = p[2] - f * depth;
-  const q = [[r * 1.18, -0.02], [r * 1.18, 0.016], [r * 1.02, 0.02], [r, 0.0]].map(([a, o]) => [a, o * f]);
-  b.m.lathe(f > 0 ? q : q.reverse(), [p[0], p[1], z], 'z', ring, { seg: 20, mirror: true });
-  const dome = [[r, 0], [r * 0.85, 0.008], [r * 0.5, 0.017], [0.0001, 0.021]].map(([a, o]) => [a, o * f]);
-  b.m.lathe(f > 0 ? dome : dome.reverse(), [p[0], p[1], z], 'z', mat, { seg: 20, mirror: true });
-}
-
-/** A round lamp: a bezel round a domed glass. */
-function lampRound(b, where, u, v, r, { mat = 'lens', depth = 0.01, ring = 'chrome', out = 0 } = {}) {
-  const p = b.detail ? b.on(where, [[u, v]], 0)[0] : null;
-  if (!p) return;
-  const f = where === 'front' ? 1 : -1, seg = b.fine ? 22 : 10, z = p[2] - f * depth + f * out;
-  const flip = (q) => (f > 0 ? q : q.reverse());
-  if (b.fine) b.m.lathe(flip([[r * 1.16, -0.03], [r * 1.16, 0.008], [r * 1.06, 0.014], [r, 0.0]].map(([a, o]) => [a, o * f])), [p[0], p[1], z], 'z', ring, { seg, mirror: true });
-  b.m.lathe(flip([[r, 0], [r * 0.8, 0.009], [r * 0.45, 0.017], [0.0001, 0.02]].map(([a, o]) => [a, o * f])), [p[0], p[1], z], 'z', mat, { seg, mirror: true });
-}
-
-// Where things are in the atlas (mpls-vehicles.js draws it): [x, y, w, h] in its 1024 x 512, as uv
-const pic = (x, y, w, h) => [x / 1024, 1 - (y + h) / 512, (x + w) / 1024, 1 - y / 512];
-const PICTURES = {
-  taxiDoor: pic(512, 0, 512, 128), taxiRoof: pic(512, 128, 256, 64), police: pic(768, 128, 256, 64), ambulance: pic(512, 192, 512, 64),
-  star: pic(512, 256, 128, 128), checks: pic(640, 256, 384, 32), chevrons: pic(640, 288, 384, 96), bus: pic(512, 384, 512, 64),
-  busSide: pic(512, 448, 512, 64)
 };
 
 // ---------------------------------------------------------------- full-size pickup
@@ -289,8 +249,8 @@ const coupe = {
     b.cut('rear', [[0.8, 0.43], [0.98, 0.45], [1.02, 0.56], [0.84, 0.5]], 'clad', 0.015);
     b.cut('rear', [[0.7, 0.63], [0.92, 0.64], [0.92, 0.662], [0.7, 0.652]], 'turn', 0.006);
     b.cut('rear', [[0.56, 0.628], [0.68, 0.63], [0.68, 0.652], [0.56, 0.65]], 'reverse', 0.006);
-    if (b.detail) for (const x of [0.0, 0.17, 0.34]) b.m.box([x, 0.29, -2.12], [0.006, 0.07, 0.14], 'dark', { r: 0.002, mirror: x > 0 });
-    b.exhaust(0.5, 0.33, -2.2, 0.043); b.exhaust(0.605, 0.335, -2.18, 0.043);
+    if (b.detail) for (const x of [0.0, 0.17, 0.34]) b.m.box([x, 0.325, -2.08], [0.006, 0.06, 0.12], 'dark', { r: 0.002, mirror: x > 0 });
+    b.exhaust(0.48, 0.37, -2.15, 0.04); b.exhaust(0.58, 0.372, -2.13, 0.04);
     b.gap('rear', [[0.6, 0.9], [0.6, 0.83], [0.56, 0.72], [0, 0.72]]);
     b.door([[0.78, 0.86], [0.82, 0.55], [0.74, 0.27], [-0.62, 0.27], [-0.74, 0.55], [-0.62, 0.9]], 0.1);
     b.gap('top', [[0.72, 1.0], [0.66, 1.6], [0.5, 1.9], [0, 1.98]]);
@@ -355,11 +315,13 @@ const muscle = {
     // chrome bumpers, standing proud
     const bumper = (z, y, f) => {
       const pts = [];
-      const N = b.fine ? 14 : 6;
-      for (let i = 0; i <= N; i++) { const t = (i / N) * 2 - 1, x = t * 0.955; pts.push([x, y, z - f * (0.05 * t * t + 0.32 * Math.max(0, Math.abs(t) - 0.9) / 0.1)]); }
-      b.m.tube(pts, 0.022, 0.05, 'chrome', { up: [0, 1, 0] });
+      // straight across, round a tight corner and a hand's width back along the wing
+      const half = [[0, 0], [0.45, -0.01], [0.8, -0.035], [0.905, -0.06], [0.95, -0.11], [0.965, -0.19], [0.962, -0.36]];
+      const list = [...half.slice(1).reverse().map(([x, d]) => [-x, d]), ...half];
+      for (const [x, d] of list) pts.push([x, y, z + f * d]);
+      b.m.tube(pts, 0.016, 0.042, 'chrome', { up: [0, 1, 0] });
     };
-    bumper(2.475, 0.475, 1); bumper(-2.475, 0.52, -1);
+    bumper(2.465, 0.49, 1); bumper(-2.465, 0.54, -1);
     b.cut('front', [[-0.62, 0.3], [0.62, 0.3], [0.7, 0.41], [-0.7, 0.41]], 'clad', 0.03);
     b.cut('front', [[0.68, 0.455], [0.85, 0.455], [0.85, 0.5], [0.68, 0.5]], 'turnFront', 0.01);
     // back: a black panel with three upright bars of light each side
@@ -370,7 +332,7 @@ const muscle = {
     }
     if (!b.detail) b.cut('rear', [[0.4, 0.65], [0.76, 0.65], [0.76, 0.77], [0.4, 0.77]], 'tail', 0, ['panel']);
     if (b.detail) b.m.box([0.2, 0.71, -2.425], [0.05, 0.03, 0.02], 'reverse', { r: 0.008, mirror: true });
-    b.exhaust(0.55, 0.33, -2.44, 0.036, 'chrome', 1.2);
+    b.exhaust(0.6, 0.345, -2.33, 0.032, 'chrome', 1.2);
     b.door([[0.72, 0.95], [0.74, 0.6], [0.7, 0.33], [-0.62, 0.33], [-0.66, 0.6], [-0.58, 0.96]], 0.04);
     b.gap('top', [[0.8, 0.95], [0.79, 2.33], [0, 2.34]]);
     b.gap('top', [[0.78, -1.86], [0.76, -2.34], [0, -2.34]]); b.gap('top', [[0.78, -1.86], [0, -1.86]]);
@@ -383,10 +345,10 @@ const muscle = {
     b.windows({ pillars: [[-0.56, 0.018, -0.12]], end: [[-1.28, 0.98], [-0.98, 1.2]], sill: 0.03, frame: 0.03, back: { side: 0.06, top: 0.05, bottom: 0.1 } });
     stripe(b.c, 'cabTop');
     // the scoop's mouth
-    b.m.box([0, 0.957, 1.86], [0.2, 0.018, 0.02], 'dark', { r: 0.006 });
+    b.m.box([0, 0.952, 1.87], [0.19, 0.012, 0.012], 'dark', { r: 0.006 });
     b.mirror(0.5, { size: [0.08, 0.05, 0.05], out: 0.09, mat: 'chrome', turnLamp: false });
     b.m.tube([[-0.82, 0.96, -2.3], [-0.4, 0.98, -2.36], [0, 0.985, -2.38], [0.4, 0.98, -2.36], [0.82, 0.96, -2.3]], 0.06, 0.012, 'paint', { up: [0, 1, 0.35] });
-    b.plates([0.38, 0.06], [0.545, 0.075]);
+    b.plates([0.39, 0.05], [0.42, 0.02]);
     b.interior({ rows: [[-0.38, 2]], seat: 'seat', seatY: 0.45, floor: 0.3, x: 0.36, screen: null });
   },
 };
@@ -438,7 +400,7 @@ const sedan = {
     b.cut('rear', [[-0.24, 0.63], [0.24, 0.63], [0.27, 0.8], [-0.27, 0.8]], 'pocket', 0.03);
     b.names.pocket = 'paint';
     if (b.fine) b.h.recess('pocket', () => [0, 0, 0.018], 'paint');
-    b.exhaust(0.56, 0.3, -2.4, 0.03, 'chrome', 1.4);
+    b.exhaust(0.56, 0.33, -2.29, 0.028, 'chrome', 1.4);
     b.gap('rear', [[0.7, 1.0], [0.74, 0.88], [0.66, 0.66], [0.58, 0.61], [0, 0.61]]);
     b.door([[0.94, 0.98], [0.97, 0.6], [0.9, 0.3], [-0.12, 0.3], [-0.12, 1.0]]);
     b.door([[-0.12, 1.0], [-0.12, 0.3], [-0.84, 0.3], [-0.99, 0.62], [-1.14, 0.8], [-1.18, 1.02]], 0.1);
@@ -455,7 +417,7 @@ const sedan = {
 /** The cab company: sky blue over white, a line of checks, its name on the doors and a lamp on the roof. */
 function taxiTrim(b) {
   b.h.cut(PAINTED, (x, y, z, nx, ny, nz, w) => y - (0.66 + 0.05 * Math.sin((w + 0.4) * 1.1)), 'white');
-  b.picture('side', [-1.0, 0.44, 0.86, 0.6], PICTURES.taxiDoor, { out: 0.005 });
+  b.picture('side', [-0.66, 0.36, 0.52, 0.645], PICTURES.taxiDoor, { out: 0.005 });
   if (!b.detail) return;
   const y = b.roofY(0, -0.2);
   b.m.box([0, y + 0.012, -0.2], [0.34, 0.012, 0.07], 'seal', { r: 0.004 });
@@ -591,17 +553,27 @@ const police = {
     b.names.whiteDoor = 'white';
     b.h.cut(['side'], (x, y, z, nx, ny, nz, w) => Math.max(w - 0.88, -1.14 - w, 0.44 - y), 'whiteDoor');
     if (b.detail) {
-      b.picture('side', [-0.75, 0.62, 0.5, 0.82], PICTURES.police, { out: 0.005 });
+      b.picture('side', [-0.5, 0.6, 0.42, 0.83], PICTURES.police, { out: 0.005 });
       const y = b.roofY(0, -0.25);
       b.m.box([0, y + 0.03, -0.25], [0.5, 0.012, 0.13], 'seal', { r: 0.006 });
       b.m.box([0.3, y + 0.075, -0.25], [0.28, 0.036, 0.13], 'red', { r: 0.03 });
       b.m.box([-0.3, y + 0.075, -0.25], [0.28, 0.036, 0.13], 'blue', { r: 0.03 });
-      b.m.tube([[-0.5, 0.55, 2.36], [-0.5, 0.86, 2.3], [0.5, 0.86, 2.3], [0.5, 0.55, 2.36]], 0.03, 0.03, 'clad', { up: [0, 0.2, 1] });
+      // push bar
+      b.m.box([0.3, 0.66, 2.35], [0.03, 0.2, 0.035], 'clad', { r: 0.01, mirror: true });
+      for (const v of [0.54, 0.8]) b.m.box([0, v, 2.375], [0.36, 0.028, 0.02], 'clad', { r: 0.01 });
     }
   },
 };
 
-const DESIGNS = { crossover, pickup, ev, coupe, muscle, taxi, sedan, oldsedan, minivan, van, police };
+// Where each one's headlamps shine from (vehicle-lights.js): x, y; and how far ahead of the middle
+const LAMPS = {
+  crossover: [0.8, 0.67], police: [0.8, 0.67], pickup: [0.86, 0.98], ev: [0.74, 0.59], coupe: [0.72, 0.56], muscle: [0.69, 0.66], sedan: [0.74, 0.68], taxi: [0.74, 0.68],
+  oldsedan: [0.64, 0.65], minivan: [0.8, 0.8], van: [0.8, 0.88], bus: [0.82, 0.78], plow: [0.72, 1.76, 4.3], ambulance: [0.78, 0.9]
+};
+
+const DESIGNS = { crossover, pickup, ev, coupe, muscle, taxi, sedan, oldsedan, minivan, van, police, bus, plow, ambulance };
+
+for (const [id, [x, y, z]] of Object.entries(LAMPS)) { DESIGNS[id].headlight = [x, y]; DESIGNS[id].zFront = z ?? DESIGNS[id].z1; }
 
 /** Builds a vehicle: { m: Model (vehicle-body.js), eye: the driver's }. */
 function design(id, detail) {
@@ -613,4 +585,4 @@ function design(id, detail) {
   return b;
 }
 
-export { DESIGNS, PICTURES, design };
+export { DESIGNS, design };

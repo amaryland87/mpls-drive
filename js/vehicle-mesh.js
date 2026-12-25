@@ -299,7 +299,7 @@ class Skin {
       if (!near(...A) || !near(...B)) continue;
       const oa = offset(...A), ob = offset(...B);
       const c = this.vertex(A[0] + oa[0], A[1] + oa[1], A[2] + oa[2]), d = this.vertex(B[0] + ob[0], B[1] + ob[1], B[2] + ob[2]);
-      this.wall(a, b, c, d, wall);
+      this.wall(b, a, d, c, wall); // seen from inside the hole
     }
     return this;
   }

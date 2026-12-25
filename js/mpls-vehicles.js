@@ -9,6 +9,7 @@ import { cityUniforms } from './tsl-materials.js';
 import { LAMP } from './vehicle-body.js';
 import { DESIGNS, design } from './vehicle-designs.js';
 import { wheel, caliper } from './vehicle-build.js';
+import { VEHICLES } from './vehicle-list.js';
 
 // ---------------------------------------------------------------- the atlas: number plates, signs, liveries
 
@@ -49,10 +50,11 @@ function atlas() {
   g.fillStyle = '#1450a0';
   for (let k = 0; k < 3; k++) { g.save(); g.translate(576, 320); g.rotate((k * Math.PI) / 3); g.fillRect(-15, -56, 30, 112); g.restore(); }
   for (let k = 0; k < 48; k++) for (let j = 0; j < 4; j++) { g.fillStyle = (k + j) % 2 ? '#101418' : '#f1f3f4'; g.fillRect(640 + k * 8, 256 + j * 8, 8, 8); }
+  g.save(); g.beginPath(); g.rect(640, 288, 384, 96); g.clip();
   g.fillStyle = '#c8141b'; g.fillRect(640, 288, 384, 96); // chevrons pointing up to the middle
   g.fillStyle = '#ffd21c';
   for (let k = 0; k < 8; k++) for (const s of [-1, 1]) { g.beginPath(); const x = 832 + s * k * 48; g.moveTo(x, 288); g.lineTo(x + s * 24, 288); g.lineTo(x + s * 120, 384); g.lineTo(x + s * 96, 384); g.fill(); }
-  g.fillStyle = '#ffffff'; g.fillRect(512, 384, 0, 0);
+  g.restore();
   label(512, 384, 512, 64, '#0b0d10', '#ffab2e', '800 44px "Courier New", monospace', '6  UPTOWN');
   label(512, 448, 512, 64, '#0b2d6b', '#ffffff', '800 40px Arial, sans-serif', 'CITY OF LAKES TRANSIT');
   _atlas = new THREE.CanvasTexture(c);
@@ -126,6 +128,7 @@ function solidMaterial({ hero = false, instanced = false, parked = false, paint 
     glow = glow.add(color(0xff8a10).mul(is(LAMP.TURN)).mul(blink).mul(3.4));
     if (!instanced) glow = glow.add(color(0xf2f7ff).mul(is(LAMP.REVERSE)).mul(st.w).mul(2.2));
     glow = glow.add(mix(color(0xffe6ae), img, pic).mul(is(LAMP.SIGN)).mul(dark.mul(1.0).add(0.35)));
+    glow = glow.add(color(0xffe9c4).mul(is(LAMP.CABIN)).mul(dark).mul(0.5));
     if (hero) glow = glow.add(color(0x4aa3d8).mul(is(LAMP.SCREEN)).mul(dark.mul(0.25).add(0.12)));
     const phase = instanced ? fract(float(instanceIndex).mul(0.618)) : float(0), t = fract(time.mul(1.6).add(phase));
     const strobe = step(0.5, fract(t.mul(6)));
@@ -162,11 +165,19 @@ function geometry(buf) {
   return g;
 }
 
-/** A vehicle's own meshes for the player: { root parts, wheels, state, paint, dispose }. */
+// The player's vehicle: one pair of materials for whichever it is, so that a swap compiles nothing
+let _hero = null;
+function heroMaterials() {
+  if (_hero) return _hero;
+  const paint = uniform(new THREE.Color(0xffffff)), state = uniform(new THREE.Vector4(0, 0, 0, 0));
+  return (_hero = { paint, state, solid: solidMaterial({ hero: true, paint, state }), glass: glassMaterial() });
+}
+
+/** The player's vehicle in its parts: { body, windows, wheels, paint, state, eye, spec, triangles, dispose }. */
 function buildHero(id, hex) {
   const spec = DESIGNS[id], b = design(id, 2);
-  const paint = uniform(new THREE.Color(hex)), state = uniform(new THREE.Vector4(0, 0, 0, 0));
-  const solid = solidMaterial({ hero: true, paint, state }), glass = glassMaterial();
+  const { paint, state, solid, glass } = heroMaterials();
+  paint.value.set(hex); state.value.set(0, 0, 0, 0);
   const body = new THREE.Mesh(geometry(b.m.solid), solid);
   const windows = new THREE.Mesh(geometry(b.m.glass), glass);
   windows.renderOrder = 999;
@@ -184,6 +195,7 @@ function buildHero(id, hex) {
       pivot.position.set(s * w.x, w.r, z);
       const tyre = new THREE.Mesh(side[s][0], solid), brake = new THREE.Mesh(side[s][1], solid);
       tyre.castShadow = tyre.receiveShadow = true;
+      tyre.userData.sharesPipelineWith = brake.userData.sharesPipelineWith = body;
       if (!front) brake.rotation.x = Math.PI;
       pivot.add(tyre, brake);
       wheels.push({ steerPivot: pivot, tire: tyre, isFront: front, side: s, x: s * w.x, z, r: w.r });
@@ -191,8 +203,8 @@ function buildHero(id, hex) {
   }
   return {
     id, spec, body, windows, wheels, paint, state, eye: b.eye || null, triangles: b.m.solid.triangles + b.m.glass.triangles + 4 * (model.solid.triangles + cal.solid.triangles),
-    dispose() { for (const g of geos) g.dispose(); solid.dispose(); glass.dispose(); }
+    dispose() { for (const g of geos) g.dispose(); }
   };
 }
 
-export { buildHero, solidMaterial, glassMaterial, geometry, atlas };
+export { VEHICLES, buildHero, solidMaterial, glassMaterial, geometry, atlas };

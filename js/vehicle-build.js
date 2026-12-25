@@ -450,6 +450,47 @@ class Build {
 
 // ---------------------------------------------------------------- wheels
 
+/** One of a row of small square LED projectors behind a lamp's cover. */
+function lampCube(b, where, u, v, w, h, depth = 0.04) {
+  const p = b.detail ? b.on(where, [[u, v]], 0)[0] : null;
+  if (!p) return;
+  const f = where === 'front' ? 1 : -1;
+  if (!b.fine) { b.m.box([p[0], p[1], p[2] - 0.004 * f], [w, h, 0.01], 'lens', { r: 0, mirror: true }); return; }
+  b.m.box([p[0], p[1], p[2] - f * (depth + 0.02)], [w, h, 0.03], 'housing', { r: 0.006, mirror: true });
+  b.m.box([p[0], p[1], p[2] - f * depth], [w * 0.8, h * 0.72, 0.016], 'lens', { r: 0.012, mirror: true });
+}
+
+/** A projector: a dark barrel with a glass eye, sunk behind the lamp's cover. */
+function lampPod(b, where, u, v, r, { mat = 'lens', depth = 0.045, ring = 'reflector' } = {}) {
+  const p = b.detail ? b.on(where, [[u, v]], 0)[0] : null;
+  if (!p) return;
+  const f = where === 'front' ? 1 : -1;
+  if (!b.fine) { b.m.cylinder([p[0], p[1], p[2] + f * 0.002], r, 0.006, 'z', mat, { seg: 8, mirror: true }); return; }
+  const z = p[2] - f * depth;
+  const q = [[r * 1.18, -0.02], [r * 1.18, 0.016], [r * 1.02, 0.02], [r, 0.0]].map(([a, o]) => [a, o * f]);
+  b.m.lathe(f > 0 ? q : q.reverse(), [p[0], p[1], z], 'z', ring, { seg: 20, mirror: true });
+  const dome = [[r, 0], [r * 0.85, 0.008], [r * 0.5, 0.017], [0.0001, 0.021]].map(([a, o]) => [a, o * f]);
+  b.m.lathe(f > 0 ? dome : dome.reverse(), [p[0], p[1], z], 'z', mat, { seg: 20, mirror: true });
+}
+
+/** A round lamp: a bezel round a domed glass. */
+function lampRound(b, where, u, v, r, { mat = 'lens', depth = 0.01, ring = 'chrome', out = 0 } = {}) {
+  const p = b.detail ? b.on(where, [[u, v]], 0)[0] : null;
+  if (!p) return;
+  const f = where === 'front' ? 1 : -1, seg = b.fine ? 22 : 10, z = p[2] - f * depth + f * out;
+  const flip = (q) => (f > 0 ? q : q.reverse());
+  if (b.fine) b.m.lathe(flip([[r * 1.16, -0.03], [r * 1.16, 0.008], [r * 1.06, 0.014], [r, 0.0]].map(([a, o]) => [a, o * f])), [p[0], p[1], z], 'z', ring, { seg, mirror: true });
+  b.m.lathe(flip([[r, 0], [r * 0.8, 0.009], [r * 0.45, 0.017], [0.0001, 0.02]].map(([a, o]) => [a, o * f])), [p[0], p[1], z], 'z', mat, { seg, mirror: true });
+}
+
+// Where things are in the atlas (mpls-vehicles.js draws it): [x, y, w, h] in its 1024 x 512, as uv
+const pic = (x, y, w, h) => [x / 1024, 1 - (y + h) / 512, (x + w) / 1024, 1 - y / 512];
+const PICTURES = {
+  taxiDoor: pic(512, 0, 512, 128), taxiRoof: pic(512, 128, 256, 64), police: pic(768, 128, 256, 64), ambulance: pic(512, 192, 512, 64),
+  star: pic(512, 256, 128, 128), checks: pic(640, 256, 384, 32), chevrons: pic(640, 288, 384, 96), bus: pic(512, 384, 512, 64),
+  busSide: pic(512, 448, 512, 64)
+};
+
 /** A wheel facing out along +x at the origin. style: split, multi, five, mesh, aero, muscle, steel, truck. */
 function wheel({ r, w, rim = 0.68, style = 'split', finish = 'alloy' }, detail = 2) {
   const m = new Model();
@@ -513,4 +554,4 @@ function caliper({ r, w, rim = 0.68 }, mat = 'caliperGrey') {
   return m;
 }
 
-export { Build, PAINTED, wheel, caliper, curve, rounded, lerp, smooth, clamp01, shape, cabinShape };
+export { Build, PAINTED, PICTURES, lampCube, lampRound, wheel, caliper, curve, rounded, lerp, smooth, clamp01, shape, cabinShape };

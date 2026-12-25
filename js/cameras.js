@@ -46,6 +46,11 @@ class CameraSystem {
     this.followLookOffset = new THREE.Vector3();
     this.followBaseY = 0;
     this.smoothedSpeed = 0;
+    // [Mpls] behind a vehicle: how far it looks into the turn, how much of its arm the walls leave it, the wider lens at speed
+    this.turnIn = 0;
+    this.arm = 1;
+    this.lens = 0;
+    this._eye = new THREE.Vector3();
     this._desiredPos = new THREE.Vector3();
     this._desiredLook = new THREE.Vector3();
 
@@ -166,6 +171,43 @@ class CameraSystem {
     this.camera.updateProjectionMatrix();
   }
 
+  // [Mpls] How much of the way from (ax, ay, az) to (bx, by, bz) is clear of buildings: 0..1. Posts and trees do not count.
+  _clear(ax, ay, az, bx, by, bz) {
+    const near = this.controllerManager.nearColliders?.((ax + bx) / 2, (az + bz) / 2, Math.hypot(bx - ax, bz - az) / 2 + 1) || [];
+    let best = 1;
+    for (const c of near) {
+      if (c.post || c.breakable) continue;
+      const o = c.obb, cs = o ? o.cs : 1, sn = o ? o.sn : 0;
+      const cx = o ? o.cx : (c.minX + c.maxX) / 2, cz = o ? o.cz : (c.minZ + c.maxZ) / 2;
+      const hx = (o ? o.hx : (c.maxX - c.minX) / 2) + 0.4, hz = (o ? o.hz : (c.maxZ - c.minZ) / 2) + 0.4;
+      const px = (ax - cx) * cs - (az - cz) * sn, pz = (ax - cx) * sn + (az - cz) * cs;
+      const dx = (bx - ax) * cs - (bz - az) * sn, dz = (bx - ax) * sn + (bz - az) * cs;
+      let t0 = 0, t1 = best, miss = false;
+      for (const [p, d, h] of [[px, dx, hx], [pz, dz, hz]]) {
+        if (Math.abs(d) < 1e-6) { if (Math.abs(p) > h) miss = true; continue; }
+        const a = (-h - p) / d, b = (h - p) / d;
+        t0 = Math.max(t0, Math.min(a, b)); t1 = Math.min(t1, Math.max(a, b));
+      }
+      if (miss || t0 >= t1 || t0 <= 0) continue; // (t0 = 0: the vehicle itself is against it)
+      const y = ay + (by - ay) * t0;
+      if (y > c.maxY + 0.3 || y < (c.minY ?? -Infinity) - 0.3) continue;
+      best = t0;
+    }
+    return best;
+  }
+
+  // [Mpls] The lens widens with a vehicle's speed (and a little more on the boost)
+  _setLens(entity, dt, near = 0.35) {
+    const base = this.getActivePreset().fov, car = entity.type === 'car';
+    const want = car ? 13 * Math.min(1, this.smoothedSpeed / 48) ** 1.2 + (entity.boosting ? 6 : 0) : 0;
+    this.lens += (want - this.lens) * (1 - Math.exp(-dt * 3.2));
+    const fov = base + this.lens;
+    if (Math.abs(this.camera.fov - fov) < 0.01 && this.camera.near === near) return;
+    this.camera.fov = fov;
+    this.camera.near = near;
+    this.camera.updateProjectionMatrix();
+  }
+
   update(dt, elapsed) {
     const entity = this.controllerManager.getActiveEntity();
     const desiredPos = this._desiredPos;
@@ -189,6 +231,7 @@ class CameraSystem {
 
     switch (this.activePresetId) {
       case 'chase': {
+        if (entity.type === 'car') { this._chaseCar(entity, dt, desiredPos, desiredLook); break; }
         const dist = entity.chaseDistance * this.zoomMultiplier * (1 + Math.min(0.25, this.smoothedSpeed * 0.01));
         const height = entity.chaseHeight * this.zoomMultiplier + Math.sin(this.orbitPitchOffset) * dist * 0.85;
         const horizDist = Math.cos(this.orbitPitchOffset) * dist + speedLag;
@@ -197,7 +240,7 @@ class CameraSystem {
         // [Mpls] never below the ground behind the player (Manhattan's is at 0)
         desiredPos.set(cx, Math.max(ground.at(cx, cz, entity.position.y + 2) + 0.65, entity.position.y + height), cz);
 
-        const lookUpBias = entity.type === 'helicopter' ? 0.2 : (entity.type === 'car' ? 0.52 : 1.55);
+        const lookUpBias = entity.type === 'helicopter' ? 0.2 : 1.55;
         desiredLook.set(
           entity.position.x + Math.sin(entity.heading) * 5.2,
           entity.position.y + entity.cameraTargetOffset.y + lookUpBias,
@@ -207,8 +250,9 @@ class CameraSystem {
       }
 
       case 'action': {
-        const sideOffset = entity.type === 'car' ? 2.65 : (entity.type === 'helicopter' ? 4.2 : 0.95);
-        const backDist = (entity.type === 'car' ? 3.6 : (entity.type === 'helicopter' ? 8.5 : 2.8)) + speedLag;
+        const sideOffset = entity.type === 'car' ? entity.size[0] + 1.75 : // [Mpls] by the vehicle's size
+          (entity.type === 'helicopter' ? 4.2 : 0.95);
+        const backDist = (entity.type === 'car' ? entity.size[1] + 1.35 : (entity.type === 'helicopter' ? 8.5 : 2.8)) + speedLag;
         const lowY = entity.type === 'helicopter' ? entity.position.y + 1.2 : entity.position.y + 0.92;
 
         const ax = entity.position.x - Math.sin(entity.heading) * backDist + Math.cos(entity.heading) * sideOffset;
@@ -226,8 +270,13 @@ class CameraSystem {
         let fwdOffset = 0.35;
         let eyeY = 1.68;
         if (entity.type === 'car') {
-          fwdOffset = 0.55;
-          eyeY = 1.52;
+          // [Mpls] in the driver's seat (or at the windscreen of the big ones), moving with the body; the eyes stay
+          // level through most of what the springs do
+          const eye = this._eye.fromArray(entity.eye || [0.36, 1.3, 0.2]).applyQuaternion(entity.mesh.quaternion);
+          desiredPos.copy(entity.position).add(eye);
+          const look = totalYaw + this.turnIn * 0.6, up = -Math.sin(entity.mesh.rotation.x) * 0.8 - Math.sin(this.orbitPitchOffset - 0.09) * 0.55 - 0.045;
+          desiredLook.set(desiredPos.x + Math.sin(look) * 40, desiredPos.y + up * 40, desiredPos.z + Math.cos(look) * 40);
+          break;
         } else if (entity.type === 'cyclist') {
           fwdOffset = 0.35;
           eyeY = 1.55;
@@ -333,7 +382,9 @@ class CameraSystem {
         this.followLookOffset.subVectors(this.currentLookAt, entity.position);
       }
       const k = 1 - Math.exp(-dt * 8.5);
-      this.followBaseY += (entity.position.y - this.followBaseY) * k;
+      // [Mpls] (slower for a vehicle: kerbs and bumps go by under the camera; but it keeps up on a hill or in a fall)
+      const drop = entity.position.y - this.followBaseY;
+      this.followBaseY += drop * (entity.type === 'car' ? 1 - Math.exp(-dt * (4.5 + Math.min(12, Math.abs(drop) * 9))) : k);
       this.followOffset.lerp(desiredPos.sub(entity.position), k);
       this.followLookOffset.lerp(desiredLook.sub(entity.position), k);
       this.currentPos.set(entity.position.x, this.followBaseY, entity.position.z).add(this.followOffset);
@@ -346,8 +397,34 @@ class CameraSystem {
       this.currentLookAt.lerp(desiredLook, k);
     }
 
+    // [Mpls] never inside a building: the chase camera comes in along its arm at once, and goes back out gently
     this.camera.position.copy(this.currentPos);
+    if (this.activePresetId === 'chase' || this.activePresetId === 'action') {
+      const p = entity.position, y = p.y + entity.cameraTargetOffset.y + 0.4, c = this.currentPos;
+      const free = Math.max(0.22, this._clear(p.x, y, p.z, c.x, c.y, c.z));
+      this.arm = free < this.arm ? free : this.arm + (free - this.arm) * (1 - Math.exp(-dt * 2.5));
+      if (this.arm < 0.995) this.camera.position.set(p.x + (c.x - p.x) * this.arm, y + (c.y - y) * this.arm + (1 - this.arm) * 0.5, p.z + (c.z - p.z) * this.arm);
+    } else this.arm = 1;
+    if (this.getActivePreset().category === 'follow') this._setLens(entity, dt, this.activePresetId === 'pov' && entity.type === 'car' ? 0.09 : 0.35);
+    else if (this.camera.near !== 0.35) { this.camera.near = 0.35; this.camera.updateProjectionMatrix(); }
     this.camera.lookAt(this.currentLookAt);
+  }
+
+  // [Mpls] Behind a vehicle: further back at speed, swinging wide of a slide, looking into the turn
+  _chaseCar(e, dt, pos, look) {
+    const speed = this.smoothedSpeed, fast = Math.min(1, speed / 45);
+    const sin = Math.sin(e.heading), cos = Math.cos(e.heading);
+    const side = e.vx * cos - e.vz * sin, slide = e.speed > 4 ? Math.atan2(side, e.speed) : 0;
+    const turn = Math.max(-1, Math.min(1, e.angularVel * 0.55 + slide * 0.5)) * Math.min(1, speed / 6) * Math.sign(e.speed || 1);
+    this.turnIn += (turn * 0.24 - this.turnIn) * (1 - Math.exp(-dt * 3.4));
+    const yaw = e.heading + this.orbitYawOffset + slide * 0.45 + this.turnIn * 0.35;
+    const dist = e.chaseDistance * this.zoomMultiplier * (1 + 0.2 * fast);
+    const height = e.chaseHeight * this.zoomMultiplier * (1 - 0.1 * fast) + Math.sin(this.orbitPitchOffset) * dist * 0.85;
+    const back = Math.cos(this.orbitPitchOffset) * dist;
+    const x = e.position.x - Math.sin(yaw) * back, z = e.position.z - Math.cos(yaw) * back;
+    pos.set(x, Math.max(ground.at(x, z, e.position.y + 2) + 0.65, e.position.y + height), z);
+    const ahead = 4.6 + 4.5 * fast, to = e.heading + this.turnIn;
+    look.set(e.position.x + Math.sin(to) * ahead, e.position.y + e.cameraTargetOffset.y + 0.42 + 0.1 * fast, e.position.z + Math.cos(to) * ahead);
   }
 }
 
