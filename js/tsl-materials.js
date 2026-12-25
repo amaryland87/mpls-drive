@@ -1327,7 +1327,7 @@ function createTreeMaterial(leafAtlas, fade = null) {
     return vec4(mix(bark, foliage, isLeaf), alpha);
   })();
 
-  mat.roughnessNode = mix(float(0.93), float(0.72).sub(leaf.r.mul(0.1)), isLeaf);
+  mat.roughnessNode = mix(float(0.93), float(0.95).sub(leaf.r.mul(0.05)), isLeaf);   // [Mpls] (shinier, they mirrored the sky: teal)
 
   // Card normals are crown-shell normals on both faces: no back-face flip
   mat.normalNode = normalViewGeometry;

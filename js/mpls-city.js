@@ -508,11 +508,17 @@ export async function createCity({ scene, renderer, base, tex, lowPower = false 
   function tileGroundGeo(A) {
     const w = Math.round(Math.sqrt(A.position.length / 3)), n = w - 1;
     if (!tileGrid || tileGrid.n !== n) {
-      const uvs = new Float32Array(w * w * 2), idx = new Uint32Array(n * n * 6);
+      const uvs = new Float32Array(w * w * 2), idx = new Uint32Array(n * n * 7.5);
       for (let j = 0; j <= n; j++) for (let i = 0; i <= n; i++) { uvs[(j * w + i) * 2] = i / n; uvs[(j * w + i) * 2 + 1] = j / n; }
       let k = 0;
       for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
         const a = j * w + i, b = a + 1, c = a + w, d = c + 1;
+        idx.set([a, c, b, b, c, d], k);
+        k += 6;
+      }
+      // (and after them, every other node's: the ground far off, 10 m a cell)
+      for (let j = 0; j < n; j += 2) for (let i = 0; i < n; i += 2) {
+        const a = j * w + i, b = a + 2, c = a + 2 * w, d = c + 2;
         idx.set([a, c, b, b, c, d], k);
         k += 6;
       }
@@ -523,6 +529,7 @@ export async function createCity({ scene, renderer, base, tex, lowPower = false 
     g.setAttribute('normal', new THREE.BufferAttribute(A.normal, 3));
     g.setAttribute('uv', tileGrid.uv);
     g.setIndex(tileGrid.index);
+    g.setDrawRange(0, n * n * 6);
     g.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, A.mid, 0), MAP.tile * 0.75 + A.span);
     return g;
   }
@@ -554,6 +561,14 @@ export async function createCity({ scene, renderer, base, tex, lowPower = false 
   function tileDistance(i, j, x, z) {
     const tx = MAP.x0 + i * MAP.tile, tz = MAP.z0 + j * MAP.tile;
     return Math.hypot(Math.max(tx - x, 0, x - tx - MAP.tile), Math.max(tz - z, 0, z - tz - MAP.tile));
+  }
+  const GROUND_FINE = lowPower ? 350 : 700;      // the ground's full grid is drawn within this of the camera
+  function showGround(x, z) {
+    const all = tileGrid ? tileGrid.n * tileGrid.n * 6 : 0;
+    for (const t of tiles.values()) {
+      if (!t.ground) continue;
+      if (tileDistance(t.i, t.j, x, z) < GROUND_FINE) t.ground.geometry.setDrawRange(0, all); else t.ground.geometry.setDrawRange(all, all / 4);
+    }
   }
   function tileAt(x, z) {
     const i = Math.floor((x - MAP.x0) / MAP.tile), j = Math.floor((z - MAP.z0) / MAP.tile);
@@ -773,6 +788,7 @@ export async function createCity({ scene, renderer, base, tex, lowPower = false 
       stream(focus.x, focus.z);
       streamDetail(camera.position.x, camera.position.z);
       showBridges(camera.position.x, camera.position.z);
+      showGround(camera.position.x, camera.position.z);
       houses.update(camera.position);
     }
     drain(focus.x, focus.z, !tileAt(focus.x, focus.z));

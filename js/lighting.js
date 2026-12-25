@@ -1,21 +1,6 @@
 import * as THREE from 'three/webgpu';
 import {
-  Fn,
-  float,
-  vec3,
-  vec4,
-  uniform,
-  mix,
-  fog,
-  pmremTexture,
-  positionWorld,
-  cameraPosition,
-  length,
-  normalize,
-  max,
-  exp,
-  abs,
-  select
+  Fn, float, vec3, vec4, uniform, mix, fog, pmremTexture, positionWorld, cameraPosition, length, normalize, max, exp, abs, select, smoothstep, positionView
 } from 'three/tsl';
 import { SkyMesh } from 'three/addons/objects/SkyMesh.js';
 import { SunLight } from 'three/addons/lights/SunLight.js';
@@ -205,6 +190,9 @@ class LightingSystem {
     // Suppress shadow acne along the surface normal in world units
     // so short casters like cars, curbs, tree trunks, and pedestrians keep crisp contact shadows
     this.sunLight.shadow.normalBias = 0.05;
+    // [Mpls] and more of it, along the light, in the far cascade, whose texels are a third of a metre: a low sun striped the
+    // flat roofs with it
+    this.sunLight.shadow.biasNode = mix(float(-0.0001), float(-0.0012), smoothstep(45, 110, positionView.z.negate()));
     this.scene.add(this.sunLight);
 
     // Subtle Hemisphere Sky + Warm Terracotta/Limestone Ground Bounce Fill
