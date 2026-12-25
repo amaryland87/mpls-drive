@@ -8,6 +8,7 @@ import { ThirdPersonControllerManager } from './controllers.js';
 import { TouchControls } from './touch-controls.js';
 import { GamepadControls } from './gamepad-controls.js';
 import { CameraSystem, CAMERA_PRESETS } from './cameras.js';
+import { createWeather } from './mpls-weather.js';
 import { LightingSystem } from './lighting.js';
 import { MplsMapSystem } from './mpls-map.js';
 import { CityAudioSystem } from './audio-system.js';
@@ -343,8 +344,15 @@ async function initApp() {
 
   // The city streams in about 2.5 km round you, so a little more haze than NYC's hides where it ends
   const HAZE = 0.00055;
-  function selectTime(timeId) {
-    lightingSystem.applyPreset(timeId);
+  const weather = createWeather({ scene, lighting: lightingSystem, lowPower: LOW_POWER });
+  /** The weather: { season, sky } (mpls-weather.js), either of them */
+  function selectWeather(next) {
+    weather.set(next);
+    selectTime(lightingSystem.activePresetId, true);
+  }
+  function selectTime(timeId, force = false) {
+    lightingSystem.applyPreset(timeId, force);
+    weather.relight(timeId);
     lightingSystem.uFogDensity.value = Math.max(lightingSystem.uFogDensity.value, HAZE);
     scene.fog.density = lightingSystem.uFogDensity.value;
     colorGrade.applyPreset(lightingSystem.activePresetId);
@@ -691,7 +699,7 @@ async function initApp() {
 
   // Test hook (#debug): the city, the controllers and the camera, for scripted checks
   if (location.hash === '#debug') {
-    window.__mpls = { THREE, scene, renderer, city, controllerManager, cameraSystem, trafficSystem, transit, audioSystem, mapSystem, lightingSystem, selectMode, selectTime, teleportTo };
+    window.__mpls = { THREE, scene, renderer, city, controllerManager, cameraSystem, trafficSystem, transit, audioSystem, mapSystem, lightingSystem, weather, selectMode, selectTime, selectWeather, teleportTo };
   }
 
   // [Mpls] Walking, cycling and driving stop at the river's (or a lake's) edge, unless on a bridge: back to the last
@@ -749,6 +757,7 @@ async function initApp() {
     transit.update(elapsed, lightingSystem.activePresetId);
     places.update(controllerManager.getActiveEntity().position);
     lightingSystem.update(cameraSystem.currentPos);
+    weather.update(cameraSystem.camera);
     mapSystem.update();
     audioSystem.update(dt, elapsed, cameraSystem.camera, lightingSystem.activePresetId === 'midnight');
 
