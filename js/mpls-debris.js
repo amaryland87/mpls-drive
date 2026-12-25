@@ -77,6 +77,7 @@ export function createDebris(scene) {
         const h = floor(m.position.x, m.position.z) + 0.08;
         if (m.position.y < h) {
           m.position.y = h;
+          if (d.vy > 0) continue; // (still on its way up: the walk is a little above the ground it stood in)
           const speed = Math.hypot(d.vx, d.vz);
           d.vy = Math.abs(d.vy) > 1.4 ? -d.vy * 0.35 : 0;
           d.vx *= 0.6; d.vz *= 0.6; d.spin *= 0.55;

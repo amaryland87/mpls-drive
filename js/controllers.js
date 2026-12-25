@@ -929,11 +929,11 @@ class ThirdPersonControllerManager {
             const sideDot = cosH * nx - sinH * nz;
             // [Mpls] Against a tree or a post the car all but stops where it hit (it took a wall's bounce, a quarter
             // of its speed back and as much again sideways, and was thrown back down the street)
-            const rebound = c.post ? 0.06 : 0.42;
+            const rebound = c.post ? 0.06 : headOn > 0.72 ? 0.08 : 0.42; // (and into a wall it's a thud, not a trampoline)
             carEntity.vx = (carEntity.vx || 0) + nx * vn * rebound;
             carEntity.vz = (carEntity.vz || 0) + nz * vn * rebound;
             if (headOn > 0.72) {
-              carEntity.speed = -carEntity.speed * (c.post ? 0.04 : 0.25);
+              carEntity.speed = -carEntity.speed * (c.post ? 0.04 : 0.08);
             } else {
               carEntity.speed *= (1.0 - 0.62 * headOn);
               carEntity.angularVel = (carEntity.angularVel || 0) + sideDot * (sinH * nx + cosH * nz >= 0 ? -1 : 1) * Math.min(3.2, vn * 0.22);

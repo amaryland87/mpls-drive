@@ -7,7 +7,7 @@ import * as THREE from 'three/webgpu';
 import {
   Fn, uniform, texture, uv, attribute, vertexColor, positionWorld, materialRoughness, float, vec2, vec3, mix,
   smoothstep, step, max, min, floor, fract, dot, round, normalMap, fwidth, clamp as clampN, length, cameraPosition,
-  specularColor, specularColorBlended, specularF90, normalWorldGeometry,
+  specularColor, specularColorBlended, specularF90, normalWorldGeometry, cameraViewMatrix, vec4,
 } from 'three/tsl';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
@@ -147,6 +147,7 @@ export async function createCity({ scene, renderer, base, tex, lowPower = false 
   const brickMat = lift(snowed(createPavedStreetMaterial('brick'), 'road'), 2);
   const paintMat = lift(createRoadPaintMaterial(), 4);
   paintMat.side = THREE.DoubleSide;
+  paintMat.normalNode = cameraViewMatrix.mul(vec4(attribute('normal', 'vec3'), 0)).xyz.normalize(); // (strips wound either way: up is up, or street lamps light them from below: black)
   const bridgeMat = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.85, side: THREE.DoubleSide });
   // The Mississippi and the lakes: Slop New York's water (waves, sky and reflections), laid over the deep-water cells
   const waterMat = lift(snowed(createWaterMaterial(), 'ice'), 3);
