@@ -163,7 +163,7 @@ self.onmessage = async ({ data: msg }) => {
     if (msg.type === 'detail') {
       await sidewalks;                             // (the streets' corners)
       const t = tiles.get(msg.key), T = t?.raw.get(msg.piece);
-      const out = { type: 'detail', key: msg.key, piece: msg.piece, detail: T ? buildDetail(T, t.atlas, t.small ? 44 : 84) : null };
+      const out = { type: 'detail', key: msg.key, piece: msg.piece, detail: T ? buildDetail(T, t.atlas, t.small ? 44 : 84, await sidewalks, t.small) : null };
       if (out.detail) fitLamps(out.detail, T, await sidewalks);   // [Mpls] none standing in a street
       const sg = out.detail?.shopSigns;
       if (sg) { await loadSignFonts(); sg.image = drawSigns(sg.atlas); delete sg.atlas; }
