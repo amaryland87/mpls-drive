@@ -9,6 +9,7 @@ import { ShapeUtils, Vector2 } from './mpls-shapeutils.js';
 import { survey, mass, dress, skywaysIn, skyway, setBuildingPalette } from './mpls-buildings.js';
 import { nearSet } from './mpls-shops.js';
 import { furniture } from './mpls-furniture.js';
+import { KERB as KERB_H, corners, isFreeway, legAt, roadOf } from './mpls-streets.js';
 
 export const LAT0 = 44.966, LON0 = -93.259;
 export function cityXZ(lat, lon) {
@@ -29,8 +30,8 @@ export function color(hex) {
 const scaled = (c, k) => [c[0] * k, c[1] * k, c[2] * k];
 
 /* ------------------------------ Lie of the land ------------------------------
-   The ground's real height from the 2022 LiDAR survey (city/ground.bin): a node every GR.step metres from the map's
-   corner. Between nodes the height follows the same two triangles a cell of the ground mesh is cut into, so
+   The ground's real height from the LiDAR survey, with the streets graded into it (city/ground.bin,
+   tools/grade_ground.py): a node every GR.step metres from the map's corner. Between nodes the height follows the same two triangles a cell of the ground mesh is cut into, so
    everything set on groundH() sits exactly on the ground you see.                                                */
 const GR = { x0: 0, z0: 0, step: 10, nx: 2, nz: 2, h: new Float32Array(4) };
 export function setGround(g) { Object.assign(GR, g); }
@@ -40,12 +41,12 @@ export function groundH(x, z) {
   return u + v <= 1 ? H[k] + (H[k + 1] - H[k]) * u + (H[k + GR.nx] - H[k]) * v
     : H[k + GR.nx + 1] + (H[k + GR.nx] - H[k + GR.nx + 1]) * (1 - u) + (H[k + 1] - H[k + GR.nx + 1]) * (1 - v);
 }
-/** city/ground.bin: rows of int16 centimetre steps from the node before. */
+/** city/ground.bin: rows of int16 steps (gr.q metres each) from the node before. */
 export function decodeGround(buf, gr) {
-  const d = new Int16Array(buf), h = new Float32Array(gr.nx * gr.nz);
+  const d = new Int16Array(buf), h = new Float32Array(gr.nx * gr.nz), q = gr.q || 0.01;
   for (let j = 0; j < gr.nz; j++) {
     let acc = 0;
-    for (let i = 0; i < gr.nx; i++) { acc += d[j * gr.nx + i]; h[j * gr.nx + i] = acc / 100; }
+    for (let i = 0; i < gr.nx; i++) { acc += d[j * gr.nx + i]; h[j * gr.nx + i] = acc * q; }
   }
   return h;
 }
@@ -231,7 +232,7 @@ function buildingSolid(S, b) {
   const base = seat(rings[0]).y;
   if (H0 < 3) for (const ring of rings) for (let i = 0; i < ring.length; i++) {
     const a = ring[i], c2 = ring[(i + 1) % ring.length];
-    S.add(a[0], a[1], c2[0], c2[1], 0, base + H);
+    for (const [t0, t1] of outOfStreets(a, c2, H)) S.add(a[0] + (c2[0] - a[0]) * t0, a[1] + (c2[1] - a[1]) * t0, a[0] + (c2[0] - a[0]) * t1, a[1] + (c2[1] - a[1]) * t1, 0, base + H);
   }
   const xs = rings[0].map((p) => p[0]), zs = rings[0].map((p) => p[1]);
   S.block(Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs), base + H0 - 1, base + H);
@@ -406,7 +407,7 @@ function fenceGeo(G, f, seed) {
   for (let i = 0; i < pts.length - 1; i++) {
     const a = pts[i], b = pts[i + 1];
     // (one that would come up through a deck, or stand on it, is left out)
-    if ([a, b, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]].some((q) => onDeckRoadway(q[0], q[1], ht + 0.6))) continue;
+    if ([a, b, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]].some((q) => onDeckRoadway(q[0], q[1], ht + 0.4 + Math.abs(groundH(a[0], a[1]) - groundH(b[0], b[1]))))) continue;
     G.seat([a, b]);
     if (kind === 0 || kind === 3) { wall(G, a, b, 0, ht, LAYER.fence, col); continue; }
     const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
@@ -425,7 +426,8 @@ const ASPHALT = { local: color('#8d9194'), major: color('#7d8286'), freeway: col
 const CURB = color('#d9d6cf'), WALK = color('#eceae4');
 const PAINT_WHITE = color('#f4f4f0'), PAINT_YELLOW = color('#f0c23a');
 // (Draped over the ground, whose triangles they don't share, so they ride a few centimetres up.)
-export const ROAD_Y = 0.07, WALK_Y = 0.09, PAINT_Y = 0.095;
+// The kerb stands KERB_H over the roadway, and the boulevard and the sidewalk are level with its top.
+export const ROAD_Y = 0.07, WALK_Y = ROAD_Y + KERB_H, PAINT_Y = 0.095, TRAIL_Y = 0.09;
 const TRAIL = color('#dcd3c0'), BIKE_PATH = color('#9fa3a5');
 // [Mpls] Bus-only lanes are painted red in Minneapolis; protected bike lanes are kept from the traffic by white posts
 const PAINT_RED = color('#a8302c'), POST_WHITE = color('#f2f2ee');
@@ -487,13 +489,13 @@ function densify(pts, step) {
  */
 function band(G, pts, d0, d1, y, layer, col, uv) {
   if (pts.length < 2) return;
-  if (G.drape) pts = densify(pts, 3);
+  if (G.drape) pts = densify(pts, 4);
   const n = miters(pts), cum = arcLengths(pts);
   const [lw, lh] = LAYER_M[layer];
   const P = (i, d) => [pts[i][0] + n[i][0] * d, y, pts[i][1] + n[i][1] * d];
   const U = (i, d, p) => uv === 'world' ? [p[0] / lw, p[2] / lh] : [cum[i] / lw, (d - d0) / lh];
-  // Laid on the ground, a wide band goes down in strips no wider than 2.5 m, so it bends across a slope too.
-  const strips = G.drape ? Math.max(1, Math.ceil(Math.abs(d1 - d0) / 2.5)) : 1;
+  // Laid on the ground, a wide band goes down in strips no wider than 4.5 m, so it bends across a slope too.
+  const strips = G.drape ? Math.max(1, Math.ceil(Math.abs(d1 - d0) / 4.5)) : 1;
   for (let k = 0; k < strips; k++) {
     const e0 = d0 + (d1 - d0) * k / strips, e1 = d0 + (d1 - d0) * (k + 1) / strips;
     for (let i = 0; i < pts.length - 1; i++) {
@@ -558,7 +560,7 @@ function streetGeo(S, r) {
   const kind = ROAD_KINDS[cls], w = w10 / 10, hw = w / 2;
   if (kind === 'path') {
     // A trail: crushed stone for walking, asphalt for the bike paths.
-    band(S.trail, pts, -hw, hw, WALK_Y, w > 3 ? LAYER.asphalt : LAYER.sidewalk, w > 3 ? BIKE_PATH : TRAIL, 'world');
+    band(S.trail, pts, -hw, hw, TRAIL_Y, w > 3 ? LAYER.asphalt : LAYER.sidewalk, w > 3 ? BIKE_PATH : TRAIL, 'world');
     return;
   }
   const freeway = /^(motorway|trunk)/.test(kind), major = /^(primary|secondary|tertiary)$/.test(kind);
@@ -567,17 +569,17 @@ function streetGeo(S, r) {
   if (surface === 1 || surface === 2) band(surface === 1 ? S.concrete : S.brick, pts, -hw, hw, ROAD_Y, LAYER.metal, WHITE, 'along');
   else band(S.road, pts, -hw, hw, ROAD_Y, LAYER.asphalt, freeway ? ASPHALT.freeway : major ? ASPHALT.major : ASPHALT.local, 'world');
   const cum = arcLengths(pts), L = cum[cum.length - 1];
-  const s0 = t010 / 10, s1 = L - t110 / 10;
+  // Where each side's kerb starts and stops, past the corners' turns (mpls-streets.js), and the markings clear of both
+  const la = legAt(...pts[0], ...pts[1]), lb = legAt(...pts[n - 1], ...pts[n - 2]);
+  const starts = la ? la.cut : [t010 / 10, t010 / 10], stops = lb ? [lb.cut[1], lb.cut[0]] : [t110 / 10, t110 / 10];
+  if (!freeway) for (const side of [0, 1]) {
+    const a = Math.min(starts[side], L), b = L - stops[side];
+    if (b - a < 0.3) continue;
+    sideGeo(S, subPath(pts, cum, a, b), side ? 1 : -1, hw, kind === 'primary' || kind === 'secondary', la?.id ?? -1);
+  }
+  const s0 = Math.max(t010 / 10, ...starts), s1 = L - Math.max(t110 / 10, ...stops);
   if (s1 - s0 < 2) return;
   const inner = subPath(pts, cum, s0, s1);
-  if (!freeway) {
-    for (const s of [-1, 1]) {
-      band(S.curb, inner, s * hw, s * (hw + 0.3), WALK_Y, LAYER.sidewalk, CURB, 'along');
-      // Downtown-style main streets have wide sidewalks to the curb; elsewhere a grass boulevard comes first.
-      const [a, b] = kind === 'primary' || kind === 'secondary' ? [hw + 0.3, hw + 3.0] : [hw + 2.4, hw + 3.9];
-      band(S.walk, inner, s * a, s * b, WALK_Y, LAYER.sidewalk, WALK, 'along');
-    }
-  }
   const lanes = lanesTag || Math.max(1, Math.round(w / 3.6));
   if (freeway) {
     for (const s of [-1, 1]) S.paint.strip(inner, s * (hw - 0.375), 0.15, s < 0 && oneway ? PAINT_YELLOW : PAINT_WHITE);
@@ -630,24 +632,84 @@ function lampSpots(r, out) {
   }
 }
 
-/** A round patch of asphalt where streets meet, so the corners curve. */
-function junctionGeo(R, x, z, rad) {
-  const r = rad + 1.2, segs = Math.max(12, Math.ceil(r * 2 * Math.PI / 3)), rings = Math.max(2, Math.ceil(r / 2.5));
-  const at = (a, rr) => [x + Math.cos(a) * rr, ROAD_Y, z + Math.sin(a) * rr], U = (p) => [p[0] / 4, p[2] / 4];
-  const up = (p, b, c) => {
-    const nY = (b[2] - p[2]) * (c[0] - p[0]) - (b[0] - p[0]) * (c[2] - p[2]);
-    if (nY < 0) [b, c] = [c, b];
-    R.tri(p, b, c, U(p), U(b), U(c), LAYER.asphalt, ASPHALT.local);
-  };
-  // Rings about 2.5 m apart, so a big intersection on a slope still lies on the ground.
-  for (let k = 0; k < segs; k++) {
-    const a0 = k / segs * Math.PI * 2, a1 = (k + 1) / segs * Math.PI * 2;
-    up([x, ROAD_Y, z], at(a0, r / rings), at(a1, r / rings));
-    for (let q = 1; q < rings; q++) {
-      const q0 = at(a0, r * q / rings), q1 = at(a1, r * q / rings), s0 = at(a0, r * (q + 1) / rings), s1 = at(a1, r * (q + 1) / rings);
-      up(q0, s0, s1);
-      up(q0, s1, q1);
+/**
+ * A strip whose cross-section is a line of [metres out from the path, height] points, along a polyline, out to its sg
+ * side, facing the street and up; laid on the ground. uv runs along it and across it, in metres over the layer's size.
+ */
+function profile(G, pts, sg, section, layer, col) {
+  pts = densify(pts, 4);
+  if (pts.length < 2) return;
+  const n = miters(pts), cum = arcLengths(pts), [lw, lh] = LAYER_M[layer];
+  let v0 = 0;
+  for (let k = 0; k + 1 < section.length; k++) {
+    const [d0, y0] = section[k], [d1, y1] = section[k + 1], v1 = v0 + Math.hypot(d1 - d0, y1 - y0);
+    const P = (i, d, y) => [pts[i][0] + n[i][0] * d * sg, y, pts[i][1] + n[i][1] * d * sg];
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const a = P(i, d0, y0), b = P(i, d1, y1), c = P(i + 1, d1, y1), d = P(i + 1, d0, y0);
+      const ua = [cum[i] / lw, v0 / lh], ub = [cum[i] / lw, v1 / lh], uc = [cum[i + 1] / lw, v1 / lh], ud = [cum[i + 1] / lw, v0 / lh];
+      if (sg > 0) G.quad(a, b, c, d, ua, ub, uc, ud, layer, col);
+      else G.quad(a, d, c, b, ua, ud, uc, ub, layer, col);
     }
+    v0 = v1;
+  }
+}
+const CORE = [-800, -1150, 950];   // downtown: its middle and how far it goes (m)
+/**
+ * One side of a street from its roadway's edge out: the kerb, the grass boulevard and the sidewalk (or a main street's
+ * walk to the kerb), and the ground sloping back down behind it. path is the line `at` metres in from the edge; stretches
+ * that would stand in another street (id: this one's own) are left out.
+ */
+function sideGeo(S, path, sg, at, main, id, turn = false) {
+  // downtown's walks are paved from the kerb to the buildings
+  const core = Math.hypot(path[0][0] - CORE[0], path[0][1] - CORE[1]) < CORE[2];
+  main ||= core;
+  const pts = densify(path, 3), n = miters(pts);
+  const clear = (i) => !roadOf(pts[i][0] + n[i][0] * sg * (at + 0.3), pts[i][1] + n[i][1] * sg * (at + 0.3), -0.35, id);
+  let run = [];
+  const lay = () => {
+    if (run.length >= 2) {
+      profile(S.curb, run, sg, [[at, ROAD_Y - 0.03], [at, WALK_Y], [at + 0.2, WALK_Y]], LAYER.sidewalk, CURB);
+      const w0 = main ? 0.2 : turn ? 1.9 : 2.4, w1 = core ? 4.6 : main ? 3.0 : 3.9;
+      if (!main) profile(S.verge, run, sg, [[at + 0.2, WALK_Y], [at + w0, WALK_Y]], LAYER.grass, WHITE);
+      profile(S.walk, run, sg, [[at + w0, WALK_Y], [at + w1, WALK_Y]], LAYER.sidewalk, WALK);
+      profile(main ? S.walk : S.verge, run, sg, [[at + w1, WALK_Y], [at + w1 + 1.4, -0.03]], main ? LAYER.sidewalk : LAYER.grass, main ? WALK : WHITE);
+    }
+    run = [];
+  };
+  for (let i = 0; i < pts.length; i++) { if (id < -1 || clear(i)) run.push(pts[i]); else lay(); }
+  lay();
+}
+/** Where streets meet: the asphalt out to the kerbs' turns, and the kerbs, walks and grass round them. */
+function junctionGeo(S, C) {
+  const ring = [];
+  // (points no more than 4 m apart round it, across the streets' mouths too, so it lies on the ground)
+  for (const b of C.bends) ring.push(...b.line);
+  for (let k = ring.length - 1; k >= 0; k--) ring.splice(k, 2, ...densify([ring[k], ring[(k + 1) % ring.length]], 4).slice(0, -1), ...(k + 1 < ring.length ? [ring[k + 1]] : []));
+  const U = (p) => [p[0] / 4, p[2] / 4], R = Math.max(1, Math.ceil(C.r / 4));
+  for (let k = 0; k < ring.length; k++) {
+    const p = ring[k], q = ring[(k + 1) % ring.length];
+    // (clockwise as seen from above is up here; a pair that turns back on itself, at a merge, has nothing in it)
+    if ((p[0] - C.x) * (q[1] - C.z) - (p[1] - C.z) * (q[0] - C.x) <= 1e-3) continue;
+    const at = (v, f) => [C.x + (v[0] - C.x) * f, ROAD_Y, C.z + (v[1] - C.z) * f];
+    for (let r = 0; r < R; r++) {
+      const a = at(p, r / R), b = at(q, r / R), c = at(q, (r + 1) / R), d = at(p, (r + 1) / R);
+      S.road.tri(d, a, c, U(d), U(a), U(c), LAYER.asphalt, ASPHALT.local);
+      if (r) S.road.tri(a, b, c, U(a), U(b), U(c), LAYER.asphalt, ASPHALT.local);
+    }
+  }
+  // (the kerb line runs from one leg's edge to the next's, with the street on its left: the walk is out on the other side)
+  for (const b of C.bends) if (b.kerbed && b.turn) sideGeo(S, b.line, -1, 0, b.main, -1, true);
+}
+/** The line you stop at, before the crosswalk, across the lanes coming in to a signalled corner. */
+function stopLines(P, C) {
+  if (!C.signal) return;
+  for (const l of C.legs) {
+    if (isFreeway(l.ni) || l.ni === 0 || (l.dir && l.start)) continue;      // (one way, away from here)
+    const s = Math.max(...l.cut, ...C.legs.map((o) => (o === l ? 0 : o.hw))) + 4.4;
+    if (s > l.len * 0.6) continue;
+    // coming in, its right-hand lanes are on the (uz, -ux) side of the way out
+    const x = C.x + l.ux * s, z = C.z + l.uz * s, a = 0.25, b = l.hw - 0.4, from = l.dir ? -b : a;
+    P.strip([[x + l.uz * from, z - l.ux * from], [x + l.uz * b, z - l.ux * b]], 0, 0.45, PAINT_WHITE);
   }
 }
 /** Ladder-style crosswalk: white bars 0.6 m wide running with the traffic, across the whole street. */
@@ -692,8 +754,11 @@ export const FURN_SIZE = [[0.2, 0.2, 0.8], [0.9, 0.3, 0.9], [0.3, 0.3, 1.0], [0.
  * A hero building (tools/hero_house.py): one real building modelled in detail from the full LiDAR survey
  * and an aerial photo, triangle by triangle, standing on the ground at its centre.
  */
+let heroY = {};                    // index.json heroY: the height each was modelled to stand at
+export function setHeroes(y) { heroY = y || {}; }
+const heroBase = (x, z) => heroY[x + ',' + z] ?? groundH(x, z);
 function heroGeo(G, S, hx) {
-  const base = groundH(hx.x, hx.z);
+  const base = heroBase(hx.x, hx.z);
   for (const ring of hx.rings) for (let i = 0; i < ring.length; i++) {
     const a = ring[i], b = ring[(i + 1) % ring.length];
     S.add(a[0], a[1], b[0], b[1], 0, base + hx.top);
@@ -837,7 +902,7 @@ export function buildTile(x0, z0, tile, data, isStadium, sidewalkAt = null) {
       const ax = f[2 + i * 2], az = f[3 + i * 2], bx = f[4 + i * 2], bz = f[5 + i * 2];
       const top = Math.max(groundH(ax, az), groundH(bx, bz)) + FENCE_H[f[0]], r = f[0] === 2 ? 0.45 : 0.1;
       const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 2));
-      const clear = (k) => !onDeckRoadway(ax + (bx - ax) * k / n, az + (bz - az) * k / n, FENCE_H[f[0]] + 0.6, 1.5);
+      const clear = (k) => { const x = ax + (bx - ax) * k / n, z = az + (bz - az) * k / n; return !onDeckRoadway(x, z, top - groundH(x, z) + 0.4, 1.5); };
       let from = -1;
       for (let k = 0; k <= n; k++) {
         const ok = clear(k);
@@ -975,6 +1040,73 @@ export function fitTrees(data, x0, z0, tile, { wetAt, grassAt, sidewalkAt, bridg
 }
 
 /**
+ * Out of the streets: signs, hydrants, bus stops and the like were put beside OpenStreetMap's centrelines, and some stand
+ * in the roadway as drawn (a wide street, the other half of a divided one, a corner's turn). Each goes out past the kerb
+ * it's nearest, or goes; a house or a garage whose corner is over a street moves back clear of it, no more than 4 m.
+ * Rewrites data.s, data.fu, data.h and data.g.
+ */
+export function fitStreetside(data) {
+  const n = { moved: 0, gone: 0 };
+  const posts = (list, size, ix, off) => {
+    const out = [];
+    for (let i = 0; i < list.length; i += size) {
+      const rec = list.slice(i, i + size), clear = off(rec);
+      let x = rec[ix] / 10, z = rec[ix + 1] / 10, on = roadOf(x, z, clear), tries = 0;
+      for (; on && tries < 3; tries++) {
+        const r = on.r || 1, ux = on.r > 1e-3 ? (x - on.px) / r : 1, uz = on.r > 1e-3 ? (z - on.pz) / r : 0;
+        x = on.px + ux * (on.hw + clear + 0.15); z = on.pz + uz * (on.hw + clear + 0.15);
+        on = roadOf(x, z, clear);
+      }
+      if (on) { n.gone++; continue; }
+      if (tries) { n.moved++; rec[ix] = Math.round(x * 10); rec[ix + 1] = Math.round(z * 10); }
+      out.push(...rec);
+    }
+    return out;
+  };
+  data.s = posts(data.s, 6, 0, () => 0.45);
+  if (data.fu) data.fu = posts(data.fu, 4, 1, (f) => (f[0] === 4 ? 1.3 : f[0] === 9 ? -1e3 : 0.45));
+  const boxes = (list, size) => {
+    const out = [];
+    for (let i = 0; i < list.length; i += size) {
+      const rec = list.slice(i, i + size), P0 = [rec[0], rec[1]];
+      let ok = false;
+      for (let tries = 0; tries < 4 && !ok; tries++) {
+        const P = localFrame(rec[0] / 10, rec[1] / 10, rec[2] / 100), W = rec[3] / 20, D = rec[4] / 20;
+        let worst = null, wd = 0;
+        for (const u of [-1, 0, 1]) for (const w of [-1, 0, 1]) {
+          const q = P(u * W, 0, w * D), on = roadOf(q[0], q[2], 0.3, -1, false);
+          if (on && on.hw + 0.3 - on.r > wd) { wd = on.hw + 0.3 - on.r; worst = on; }
+        }
+        if (!worst) { ok = true; break; }
+        const dx = rec[0] / 10 - worst.px, dz = rec[1] / 10 - worst.pz, L = Math.hypot(dx, dz) || 1;
+        rec[0] += Math.round(dx / L * (wd + 0.2) * 10); rec[1] += Math.round(dz / L * (wd + 0.2) * 10);
+        if (Math.hypot(rec[0] - P0[0], rec[1] - P0[1]) > 40) break;
+      }
+      if (!ok) { n.gone++; continue; }
+      if (rec[0] !== P0[0] || rec[1] !== P0[1]) n.moved++;
+      out.push(...rec);
+    }
+    return out;
+  };
+  data.h = boxes(data.h, 12);
+  data.g = boxes(data.g, 8);
+  return n;
+}
+/** A wall's stretches that don't stand in a street: a building over one is driven through (as [[t0, t1], ...] along it). */
+export function outOfStreets(a, b, H) {
+  const L = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.max(1, Math.ceil(L)), out = [];
+  let from = -1;
+  for (let k = 0; k < n; k++) {
+    const t = (k + 0.5) / n, x = a[0] + (b[0] - a[0]) * t, z = a[1] + (b[1] - a[1]) * t;
+    const free = !roadOf(x, z, -0.5, -1, false) && !onDeckRoadway(x, z, H, -0.5);
+    if (free && from < 0) from = k;
+    if (!free && from >= 0) { out.push([from / n, k / n]); from = -1; }
+  }
+  if (from >= 0) out.push([from / n, 1]);
+  return out;
+}
+
+/**
  * What the maps draw of a tile (mpls-map.js): roads as [kind, width, n, x, z, ...] and footprints (buildings, houses,
  * garages) as [n, x, z, ...], flat.
  */
@@ -1014,7 +1146,7 @@ export function buildDetail(T, atlas, signRes = 84) {
   for (const s of T.sk) skyway(G, s, D);
   for (const [kind, x10, z10, a100] of T.fu) furniture(D, kind, x10 / 10, z10 / 10, a100 / 100);
   const S = {
-    road: new Geo(true), walk: new Geo(true), curb: new Geo(true), trail: new Geo(true), paint: new PaintGeo(),
+    road: new Geo(true), walk: new Geo(true), curb: new Geo(true), trail: new Geo(true), verge: new Geo(true), paint: new PaintGeo(),
     concrete: new Geo(true), brick: new Geo(true), posts: [],
   };
   for (const r of T.rd) streetGeo(S, r);
@@ -1023,7 +1155,11 @@ export function buildDetail(T, atlas, signRes = 84) {
     G.seat([[S.posts[k], S.posts[k + 1]]]);
     boxGeo(G, S.posts[k], 0, S.posts[k + 1], 0.1, 0.9, 0.1, 0, LAYER.metal, LAYER.metal, POST_WHITE);
   }
-  for (const [x, z, r] of T.jn) junctionGeo(S.road, x / 10, z / 10, r / 10);
+  for (const C of corners) {
+    if (Math.abs(C.x - T.cx) > PIECE / 2 || Math.abs(C.z - T.cz) > PIECE / 2 || C.x === T.cx - PIECE / 2 || C.z === T.cz - PIECE / 2) continue;
+    junctionGeo(S, C);
+    stopLines(S.paint, C);
+  }
   for (const [x, z, a, w] of T.cw) crosswalkGeo(S.paint, x / 10, z / 10, a / 100, w / 10);
   // [Mpls] The city's own lights where it has them; along a street with none of them near, lamps spaced as Slop New
   // York's (lampSpots: the lights the city doesn't own, Xcel Energy's, aren't in its data)
@@ -1064,7 +1200,7 @@ export function buildDetail(T, atlas, signRes = 84) {
     signs = { position, normal: flatNormals(position), uv: Float32Array.from(B.uv) };
   }
   return {
-    city: G.arrays(), shopSigns: D.signs.arrays(signRes), shopGlass: D.glass.arrays(), clear: D.clear.arrays(), road: S.road.arrays(), walk: S.walk.arrays(), curb: S.curb.arrays(), trail: S.trail.arrays(),
+    city: G.arrays(), shopSigns: D.signs.arrays(signRes), shopGlass: D.glass.arrays(), clear: D.clear.arrays(), road: S.road.arrays(), walk: S.walk.arrays(), curb: S.curb.arrays(), trail: S.trail.arrays(), verge: S.verge.arrays(),
     concrete: S.concrete.arrays(), brick: S.brick.arrays(),
     paint: S.paint.arrays(), signs, lamps: Float32Array.from(lamps), trees: Float32Array.from(trees),
   };
@@ -1089,6 +1225,9 @@ export function groundGrid(x0, z0, tile) {
     const hz = groundH(x0 + i * GR.step, z0 + (j + 1) * GR.step) - groundH(x0 + i * GR.step, z0 + (j - 1) * GR.step);
     const L = Math.hypot(hx, s, hz);
     normal[k] = -hx / L; normal[k + 1] = s / L; normal[k + 2] = -hz / L;
+    // [Mpls] tucked a little under the streets, which are drawn on the ground: it can't come up through them between
+    // their corners (its shape is the ground's all the same: groundH's)
+    if (roadOf(x0 + i * GR.step, z0 + j * GR.step, -0.3, -1, false)) position[k + 1] -= 0.15;
   }
   return { position, normal, mid: (lo + hi) / 2, span: (hi - lo) / 2 };
 }
@@ -1423,7 +1562,7 @@ export function bridgeList(br8) {
     }
     if (!best) continue;
     best.hero = true;
-    best.h.fill(groundH(H.x, H.z) + H.deck - DECK_TOP + 0.03);
+    best.h.fill(heroBase(H.x, H.z) + H.deck - DECK_TOP + 0.03);
   }
 
   // An approach slab at an end that stops short. The surveyed ground, a node every 10 m, can be a metre or two down

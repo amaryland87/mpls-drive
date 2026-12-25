@@ -81,13 +81,13 @@ async function createShopGlass(tex, small, aniso) {
   t.needsUpdate = true;
   const rooms = texture(t), mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.05, metalness: 0, side: THREE.DoubleSide });
   const look = Fn(() => {
-    const room = attribute('room', 'vec4'), q = uv(), wide = room.x, high = room.y, kind = room.z, seed = room.w;
+    const room = attribute('room', 'vec4'), q = uv(), wide = room.x, high = room.y, kind = floor(room.z.add(0.5)), seed = floor(room.w.mul(64).add(0.5)).div(64);
     const N = normalWorldGeometry, V = normalize(positionWorld.sub(cameraPosition)), across = vec3(N.z, 0, N.x.negate());
     const dz = max(abs(dot(V, N)), 0.04), s = vec2(dot(V, across), V.y).div(dz).toVar();     // metres across and up for each one in
     const deep = mix(4.0, 7.0, fract(seed.mul(0.37)));
     const far = (o, d, size) => mix(o, size.sub(o), step(0, d)).div(max(abs(d), 0.001));
     const tx = far(q.x, s.x, wide), ty = far(q.y, s.y, high), z = min(min(tx, ty), deep).toVar(), hit = q.add(s.mul(z)).toVar();
-    const reps = max(1, floor(wide.div(7.2).add(0.5))), at = (p) => vec2(p.x.div(wide).mul(reps).add(step(0.5, fract(seed.mul(0.61))).mul(0.0)), clamp(p.y.div(3.6), 0.004, 0.996).oneMinus());
+    const reps = max(1, floor(wide.div(7.2).add(0.5))), at = (p) => vec2(p.x.div(wide).mul(reps), clamp(p.y.div(3.6), 0.004, 0.996).oneMinus());
     const side = step(tx, min(ty, deep)), flat = step(ty, min(tx, deep));
     const wall = rooms.sample(at(hit)).depth(int(kind.add(0.5))).rgb;
     const plain = rooms.sample(vec2(0.03, 0.12)).depth(int(kind.add(0.5))).rgb.mul(0.8);

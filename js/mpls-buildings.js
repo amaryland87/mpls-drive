@@ -10,7 +10,7 @@
 // mass() puts a building's street-level band in a mesh of its own (base), which the page hides once the piece's
 // detail, with the real shopfronts in it, has come (mpls-city.js), so a doorway can be set back into the wall.
 import { ShapeUtils, Vector2 } from './mpls-shapeutils.js';
-import { groundH } from './mpls-geo.js';
+import { groundH, outOfStreets } from './mpls-geo.js';
 import { ringsOf, signedArea, inRing, Neighbours, wallsOf, streetsOf, shopOfHouse, hex, mul, rand } from './mpls-walls.js';
 import { setShops, assignShops, shopLine, neon } from './mpls-shops.js';
 
@@ -73,6 +73,7 @@ export function shopsFromHouses(data) {
 const OLD = [[-1180, -2330, 760], [-1650, -2650, 420], [235, -1500, 420], [330, -2650, 380]];
 const oldTown = (x, z) => OLD.some(([ox, oz, r]) => Math.hypot(x - ox, z - oz) < r);
 
+const GATE = 5;                                            // a portal's height over a street
 /** A tile's buildings, looked over together: their walls, which face a street, which are shops, and what kind each is. */
 export function survey(records) {
   const near = new Neighbours(), items = [];
@@ -93,7 +94,14 @@ export function survey(records) {
     near.add(it);
     items.push(it);
   }
-  for (const it of items) if (it.H0 < 3) it.walls = wallsOf(it, STREETS, near);
+  for (const it of items) if (it.H0 < 3) {
+    it.walls = wallsOf(it, STREETS, near);
+    // Where it stands over a roadway it's driven through (its collision's open there, mpls-geo.js), so there's a portal
+    for (const w of it.walls) {
+      const ground = outOfStreets(w.a, [w.a[0] + w.ux * w.len, w.a[1] + w.uz * w.len], it.H);
+      if (ground.length !== 1 || ground[0][0] > 0 || ground[0][1] < 1) { w.ground = ground; it.gate = Math.min(GATE, Math.max(0, it.H - 0.8)); }
+    }
+  }
   assignShops(items);
   for (const it of items) style(it);
   return items;
@@ -189,13 +197,13 @@ export function rod(G, a, b, r, lay, col) {
   const at = (p, k) => { const x = Math.cos(k * 2.0944) * r, y = Math.sin(k * 2.0944) * r; return [p[0] + s[0] * x + t[0] * y, p[1] + s[1] * x + t[1] * y, p[2] + s[2] * x + t[2] * y]; };
   for (let k = 0; k < 3; k++) G.quad(at(a, k), at(a, k + 1), at(b, k + 1), at(b, k), [0, 0], [0.1, 0], [0.1, len], [0, len], lay, col);
 }
-function flat(G, rings, y, lay, col) {
+function flat(G, rings, y, lay, col, down = false) {
   const pts = rings.flat(), [lw, lh] = SIZE[lay], V = (r) => r.map(([x, z]) => new Vector2(x, z));
   for (const [i, j, k] of ShapeUtils.triangulateShape(V(rings[0]), rings.slice(1).map(V))) {
     const Q = (n) => [pts[n][0], y, pts[n][1]], U = (n) => [pts[n][0] / lw, pts[n][1] / lh];
     // (facing up whichever way round it came)
     const up = (pts[j][1] - pts[i][1]) * (pts[k][0] - pts[i][0]) - (pts[j][0] - pts[i][0]) * (pts[k][1] - pts[i][1]) > 0;
-    if (up) G.tri(Q(i), Q(j), Q(k), U(i), U(j), U(k), lay, col); else G.tri(Q(i), Q(k), Q(j), U(i), U(k), U(j), lay, col);
+    if (up !== down) G.tri(Q(i), Q(j), Q(k), U(i), U(j), U(k), lay, col); else G.tri(Q(i), Q(k), Q(j), U(i), U(k), U(j), lay, col);
   }
 }
 /** A box standing by itself, len along (ux, uz) and dep across. */
@@ -269,6 +277,18 @@ function storeys(G, w, y0, y1, lay, plain, col, R, t0 = 0, t1 = w.len) {
     pane(G, w, t0, t1, y0 + 1.2, y1, 0, lay, col, [u, u + bays, v + rows * k, v + rows]);
   } else pane(G, w, t0, t1, y0, y1, 0, lay, col, [u, u + bays, v, v + rows]);
 }
+/** A wall with a street through it: down to the ground beside the street, and from the portal's head up over it. */
+function portal(G, it, w, lay, col, R) {
+  const S = it.st, y = it.gate, stand = (t0, t1) => pane(G, w, t0, t1, Math.min(it.foot, 0), y, 0, S.plain, col, null, [0.5, 1]);
+  let t = 0;
+  for (const [a, b] of w.ground) {
+    stand(a * w.len, b * w.len);
+    if (a * w.len - t > 0.3) block(G, w, t, a * w.len, y, y + 0.45, 0, 0.1, L.limestone, S.trim);
+    t = b * w.len;
+  }
+  if (w.len - t > 0.3) block(G, w, t, w.len, y, y + 0.45, 0, 0.1, L.limestone, S.trim);
+  if (it.H - y > 0.05) storeys(G, w, y, it.H, lay, S.plain, col, R);
+}
 /** The wall carried on down, plain and dark, to the lowest ground round the building. */
 function footing(G, it, w, col = it.st.col) {
   if (it.foot < -0.05) pane(G, w, 0, w.len, it.foot, 0, 0, it.st.plain, col, null, [0.45, 0.55]);
@@ -288,12 +308,13 @@ export function mass(G, B, it) {
   G.y0 = B.y0 = it.y0;
   G.foot = B.foot = it.foot;
   if (S.kind === 'canopy' || S.kind === 'bridge' || S.kind === 'raised') { overhead(G, it, R); return; }
-  if (S.kind === 'pitched' && pitched(G, it, R)) return;
+  if (S.kind === 'pitched' && !it.gate && pitched(G, it, R)) return;
   it.faces = [];
   for (const w of it.walls) {
     const [lay, col] = faceOf(it, w, R);
     it.faces.push(lay);
     let y = Math.max(0, H0);
+    if (w.ground) { portal(G, it, w, lay, col, R); continue; }
     if (S.gf) {
       footing(B, it, w);
       if (w.front || (w.shops.length && w.over < 3)) {
@@ -320,6 +341,7 @@ export function mass(G, B, it) {
     storeys(G, { a, ux, uz, nx: -uz, nz: ux, len }, 0, H, S.up, S.plain, S.col, R);
   }
   flat(G, it.rings, H, L.gravel, mul(it.roof, 1.5));
+  if (it.gate) flat(G, it.rings, it.gate, L.concrete, C.conc, true);
   // the parapet: up from the walls, a coping, and down inside
   if (S.parapet && it.area > 60) {
     const h = S.parapet, inner = offsetRing(r0, -0.32), cap = S.kind === 'commercial' || S.kind === 'walkup' || S.kind === 'warehouse' || S.kind === 'tower' ? C.stone : S.trim;
@@ -428,11 +450,11 @@ function overhead(G, it, R) {
     if (lv) pane(G, w, 0, len, H0, H, 0, lay, col); else storeys(G, w, H0, H, lay, S.plain, col, R);
   });
   flat(G, it.rings, H, lv ? L.metal : L.gravel, lv ? C.white : mul(it.roof, 1.5));
-  flat(G, it.rings, H0, L.metal, lv ? C.white : C.conc);
+  flat(G, it.rings, H0, L.metal, lv ? C.white : C.conc, true);
 }
 
 /* ------------------------------ Close to ------------------------------ */
-const front1 = (it) => it.walls.filter((w) => w.front).sort((a, b) => b.len - a.len)[0];
+const front1 = (it) => it.walls.filter((w) => w.front && !w.ground).sort((a, b) => b.len - a.len)[0];
 
 /**
  * A building's near detail. D: { G (Geo in the facade array), signs, glass (shop windows), clear (see-through glass) },
@@ -446,6 +468,7 @@ export function dress(D, it) {
   if (S.kind === 'canopy') { canopy(D, it); return; }
   if (S.kind === 'bridge' || S.kind === 'raised' || S.kind === 'pitched') return;
   if (S.gf) for (const w of it.walls) {
+    if (w.ground) continue;                                // (a portal's walls are all in the far mesh)
     footing(G, it, w);
     if (w.shops.length || (w.front && w.len > 2.8)) shopLine(D, it, w, R);
     else {
@@ -473,17 +496,17 @@ export function dress(D, it) {
   } else if (S.cornice === 'coping' && S.parapet) {
     moulding(G, it, show, [[0, top - 0.12], [0.07, top - 0.12], [0.07, top + 0.05], [0, top + 0.06]], L.metal, S.kind === 'modern' ? C.black : S.trim);
   }
-  if (S.gf && brick && H > S.gf + 2) moulding(G, it, (w) => !!w.front && show(w), [[0, S.gf - 0.05], [0.1, S.gf - 0.02], [0.12, S.gf + 0.12], [0, S.gf + 0.17]], L.limestone, S.trim);
-  if (S.gf && !brick && H > S.gf + 2) moulding(G, it, (w) => !!w.front && show(w), [[0, S.gf - 0.06], [0.16, S.gf - 0.06], [0.16, S.gf + 0.14], [0, S.gf + 0.14]], L.metal, S.kind === 'glass' ? C.steel : C.dark);
-  if (!S.gf && brick) moulding(G, it, (w) => face(w), [[0.07, Math.min(0, it.foot)], [0.07, 0.62], [0, 0.72]], L.limestone, S.trim);
-  if (brick && H < 17) for (const w of it.walls) if (w.front && it.faces[w.i] === S.up) sills(G, it, w);
+  if (S.gf && brick && H > S.gf + 2) moulding(G, it, (w) => !!w.front && !w.ground && show(w), [[0, S.gf - 0.05], [0.1, S.gf - 0.02], [0.12, S.gf + 0.12], [0, S.gf + 0.17]], L.limestone, S.trim);
+  if (S.gf && !brick && H > S.gf + 2) moulding(G, it, (w) => !!w.front && !w.ground && show(w), [[0, S.gf - 0.06], [0.16, S.gf - 0.06], [0.16, S.gf + 0.14], [0, S.gf + 0.14]], L.metal, S.kind === 'glass' ? C.steel : C.dark);
+  if (!S.gf && brick) moulding(G, it, (w) => face(w) && !w.ground, [[0.07, Math.min(0, it.foot)], [0.07, 0.62], [0, 0.72]], L.limestone, S.trim);
+  if (brick && H < 17) for (const w of it.walls) if (w.front && !w.ground && it.faces[w.i] === S.up) sills(G, it, w);
   const main = front1(it);
   if (main && brick && main.len > 7 && it.seed % 5 < 3) pediment(D, it, main, R);
   if (S.kind === 'walkup' && main) walkup(D, it, main, R);
-  if (S.kind === 'modern') for (const w of it.walls) if (show(w) && w.len > 9) balconies(D, it, w, R);
+  if (S.kind === 'modern') for (const w of it.walls) if (show(w) && w.len > 9 && !w.ground) balconies(D, it, w, R);
   if (S.kind === 'glass' && H > 16) corners(G, it);
   if ((S.kind === 'warehouse' || S.kind === 'walkup') && H > 9 && it.seed % 3 === 0) {
-    const w = it.walls.find((q) => !q.front && q.over < 1 && q.len > 6.5);
+    const w = it.walls.find((q) => !q.front && !q.ground && q.over < 1 && q.len > 6.5);
     if (w) fireEscape(G, it, w, R);
   }
   if (S.kind === 'warehouse' || S.kind === 'commercial') ghost(D, it, R);
@@ -621,7 +644,7 @@ const TRADES = ['FARM IMPLEMENTS', 'WHOLESALE GROCERS', 'FLOUR & FEED', 'DRY GOO
 function ghost(D, it, R) {
   if (it.H < 7) return;
   for (const w of it.walls) {
-    if (w.front || w.len < 8 || w.over > it.H - 4 || it.faces[w.i] !== it.st.plain || R() < 0.45) continue;
+    if (w.front || w.ground || w.len < 8 || w.over > it.H - 4 || it.faces[w.i] !== it.st.plain || R() < 0.45) continue;
     const y1 = it.H - 0.5, h = Math.min(3, y1 - Math.max(w.over + 0.4, it.st.gf + 0.2)), W = Math.min(w.len - 1.2, h * 4.2);
     if (h < 1.4) continue;
     D.signs.put(w, 0.6, 0.6 + W, y1 - h, y1, 0.02, { text: TRADES[Math.floor(R() * TRADES.length)], style: 'ghost', w: W, h, fg: ['#e9e2cf', '#e8d9a8', '#f0efe8'][it.seed % 3], bg: ['#2c3a4a', '#6e2a22', '#26282b'][it.seed % 3] }, 0);
@@ -631,7 +654,7 @@ function ghost(D, it, R) {
 /** A plain works or store building: a dock door and a side door on a wall with room, and downpipes. */
 function works(D, it, R) {
   if (it.H < 3.4 || it.area < 90) return;
-  const { G } = D, w = it.walls.filter((q) => q.over < 1 && q.len > 6).sort((a, b) => (b.front ? 1 : 0) - (a.front ? 1 : 0) || b.len - a.len)[0];
+  const { G } = D, w = it.walls.filter((q) => !q.ground && q.over < 1 && q.len > 6).sort((a, b) => (b.front ? 1 : 0) - (a.front ? 1 : 0) || b.len - a.len)[0];
   if (!w) return;
   const n = Math.min(3, Math.floor(w.len / 7)) || 1, col = [C.steel, C.white, C.green, C.rust][it.seed % 4];
   for (let k = 0; k < n; k++) {
