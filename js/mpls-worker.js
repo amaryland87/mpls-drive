@@ -2,7 +2,7 @@
 // for a tile, this fetches its data and map image, builds its big buildings, collision and surface map, and sends
 // them back as transferable typed arrays; then, piece by piece as the camera comes near, the houses, streets, lamps
 // and trees. The page (mpls-city.js) only wraps the arrays in geometries.
-import { setStreets } from './mpls-streets.js';
+import { roadOf, setStreets } from './mpls-streets.js';
 import { setGround, setHeroes, setPalette, buildTile, buildDetail, groundGrid, waterArrays, cityXZ, ROAD_KINDS, fitTrees, fitLamps, fitStreetside, bridgeList, bridgeMeshes, setDecks } from './mpls-geo.js';
 import { buildSidewalks } from './mpls-blocks.js';
 import { setCityFronts, shopsFromHouses } from './mpls-buildings.js';
@@ -117,6 +117,10 @@ async function loadTile({ key, x0, z0, tile, small }) {
   const at = (x, z) => cell(z, z0) * SURF_N + cell(x, x0);
   fitTrees(data, x0, z0, tile, { wetAt: (x, z) => wet[at(x, z)] === 1, grassAt: (x, z) => surface[at(x, z)] === 0, sidewalkAt: await sidewalks, bridges });
   fitStreetside(data);
+  // A street on the ground is never under water, whatever the map's blue says (creeks in culverts, causeways)
+  for (let j = 0, k = 0; j < SURF_N; j++) for (let i = 0; i < SURF_N; i++, k++) {
+    if (surface[k] === 2 && roadOf(x0 + (i + 0.5) * tile / SURF_N, z0 + (j + 0.5) * tile / SURF_N, 2, -1, false)) surface[k] = 1;
+  }
   shopsFromHouses(data);
   const built = buildTile(x0, z0, tile, data, isStadium, await sidewalks);
   const atlas = data.sn.length ? signAtlas(data.sn) : null;

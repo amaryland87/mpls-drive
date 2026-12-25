@@ -428,7 +428,7 @@ const PAINT_WHITE = color('#f4f4f0'), PAINT_YELLOW = color('#f0c23a');
 // (Draped over the ground, whose triangles they don't share, so they ride a few centimetres up.)
 // The kerb stands KERB_H over the roadway, and the boulevard and the sidewalk are level with its top.
 export const ROAD_Y = 0.07, WALK_Y = ROAD_Y + KERB_H, PAINT_Y = 0.095, TRAIL_Y = 0.09;
-const TRAIL = color('#dcd3c0'), BIKE_PATH = color('#9fa3a5');
+const ALLEY = color('#cfcac0'), TRAIL = color('#dcd3c0'), BIKE_PATH = color('#9fa3a5');
 // [Mpls] Bus-only lanes are painted red in Minneapolis; protected bike lanes are kept from the traffic by white posts
 const PAINT_RED = color('#a8302c'), POST_WHITE = color('#f2f2ee');
 
@@ -559,6 +559,8 @@ function streetGeo(S, r) {
   const pts = roadPoints(r);
   const kind = ROAD_KINDS[cls], w = w10 / 10, hw = w / 2;
   if (kind === 'path') {
+    // An alley (the only 4.2 m ones): poured concrete, its joints square to it
+    if (w10 === 42) { band(S.concrete, pts, -hw, hw, TRAIL_Y, LAYER.metal, ALLEY, 'along'); return; }
     // A trail: crushed stone for walking, asphalt for the bike paths.
     band(S.trail, pts, -hw, hw, TRAIL_Y, w > 3 ? LAYER.asphalt : LAYER.sidewalk, w > 3 ? BIKE_PATH : TRAIL, 'world');
     return;

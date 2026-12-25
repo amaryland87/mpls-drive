@@ -16,6 +16,7 @@ import {
 } from './tsl-materials.js';
 import { decodeGround, setGround, setHeroes, groundH, bridgeList, bridgeHeightAt, cityXZ, PIECE, ROAD_Y, WALK_Y, SOLID_CELL } from './mpls-geo.js';
 import { KERB, kerbLift } from './mpls-streets.js';
+import { snowed } from './mpls-snow.js';
 import { createTreeField } from './mpls-trees.js';
 import { createStadium } from './mpls-stadium.js';
 import { ground as sharedGround } from './ground.js';
@@ -129,23 +130,23 @@ export async function createCity({ scene, renderer, base, tex, lowPower = false 
     mat.emissiveNode = mix(blind.room, blind.tint.mul(vec3(0.62, 0.5, 0.34)), blind.cover).mul(room.w).mul(windowed).mul(cityUniforms.uInteriorGlow).mul(0.72);
     return mat;
   }
-  const cityMat = makeCityMat();
+  const cityMat = snowed(makeCityMat(), 'solid');
   // Streets lie a couple of centimetres over the ground and the paint just over them: pulled towards the camera in
   // the depth test so they never flicker against what's beneath.
-  const trailMat = makeCityMat({ side: THREE.FrontSide, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 });
+  const trailMat = snowed(makeCityMat({ side: THREE.FrontSide, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }), 'walk');
   // Slop New York's asphalt (patches, cracks, oil, puddles after dark), sidewalk flags, curbs and worn paint.
   const lift = (mat, k) => Object.assign(mat, { polygonOffset: true, polygonOffsetFactor: -k, polygonOffsetUnits: -2 * k });
-  const roadMat = lift(createRoadSurfaceMaterial(), 2);
-  const walkMat = lift(createSidewalkMaterial(), 2);
-  const curbMat = lift(createCurbMaterial(), 2);
+  const roadMat = lift(snowed(createRoadSurfaceMaterial(), 'road'), 2);
+  const walkMat = lift(snowed(createSidewalkMaterial(), 'walk'), 2);
+  const curbMat = lift(snowed(createCurbMaterial(), 'walk'), 2);
   // [Mpls] the concrete and brick streets
-  const concreteMat = lift(createPavedStreetMaterial('concrete'), 2);
-  const brickMat = lift(createPavedStreetMaterial('brick'), 2);
+  const concreteMat = lift(snowed(createPavedStreetMaterial('concrete'), 'road'), 2);
+  const brickMat = lift(snowed(createPavedStreetMaterial('brick'), 'road'), 2);
   const paintMat = lift(createRoadPaintMaterial(), 4);
   paintMat.side = THREE.DoubleSide;
   const bridgeMat = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.85, side: THREE.DoubleSide });
   // The Mississippi and the lakes: Slop New York's water (waves, sky and reflections), laid over the deep-water cells
-  const waterMat = lift(createWaterMaterial(), 3);
+  const waterMat = lift(snowed(createWaterMaterial(), 'ice'), 3);
 
   // The ground: each tile's baked street map, lit like everything else. Lawns take real grass and parking lots real
   // asphalt from the facade array, keeping the map's own light and shade (occlusion, canopy shadow) but not its colour.
@@ -189,6 +190,7 @@ export async function createCity({ scene, renderer, base, tex, lowPower = false 
   });
   const lawnMat = lift(matte(new THREE.MeshStandardNodeMaterial({ roughness: 0.95, metalness: 0 })), 1);
   lawnMat.colorNode = turf(positionWorld.xz);
+  snowed(lawnMat, 'ground');
   const mapBounds = new THREE.Vector4(x0, x1, z0, z1);
   function groundMaterial(bounds, detail) {
     const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.96, metalness: 0, transparent: !!bounds });
@@ -210,6 +212,7 @@ export async function createCity({ scene, renderer, base, tex, lowPower = false 
       c.assign(mix(c, asph.mul(broad.mul(0.5).add(0.55)), paved.mul(0.85)));
       return mix(c, grass, lawn);
     })();
+    snowed(mat, 'ground');
     if (bounds) {
       // The sharp tiles fade out over the last stretch of the map, onto the wide map below.
       const B = uniform(new THREE.Vector4().copy(bounds));
