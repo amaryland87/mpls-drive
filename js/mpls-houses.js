@@ -36,7 +36,7 @@ const TRIMS_DARK = cols('#4a3626', '#2f4034', '#2a2c2f', '#5b2a24', '#35424f', '
 const DOORS = cols('#7a1f1c', '#23402f', '#1f3047', '#5b3a22', '#7b4b26', '#26282b', '#b5452c', '#2f6470', '#c79a34', '#6c2f3d', '#8a5a34', '#e8e4da');
 const STONES = cols('#c9c2b4', '#b9b4ab', '#d5cfc2', '#a9a59d', '#c4b69c');
 const BUSHES = cols('#7f9a62', '#6a8a52', '#93a866', '#567548', '#a3ad72', '#8b7f58', '#6f8a6a');
-const DECKS = cols('#8b8d8e', '#7c6a58', '#a09a90', '#6d7478');
+const DECKS = cols('#8f8b84', '#7c6a58', '#a09684', '#78736b');
 const BRICKS = cols('#ffffff', '#e9d9cf', '#f2dfc9', '#dcc9c4');
 const DARK_WALLS = cols('#3a3f45', '#50565c', '#2f3338', '#6a5a4c', '#4a5a50');
 const SHINGLE_LIFT = 1.2;                 // the shingle layer is darker than white: this brings a roof back to its aerial colour
@@ -53,12 +53,12 @@ function rand(seed) {
    Everything is placed in a frame on a wall: s to the right along it, y up from the house's own level (y0), d out of it;
    (s, y, d) is right-handed, so corners given counter-clockwise as seen from outside face out.                    */
 class Mesh {
-  constructor(groundH) {
+  constructor(groundH, verts) {
     this.groundH = groundH;
-    this.cap = 16384; this.nv = 0;
+    this.cap = verts; this.nv = 0;
     this.p = new Float32Array(this.cap * 3); this.n = new Int8Array(this.cap * 4); this.uv = new Int16Array(this.cap * 2);
     this.la = new Uint8Array(this.cap * 4); this.c = new Uint8Array(this.cap * 4);
-    this.idx = [new Uint32Array(this.cap * 2), new Uint32Array(this.cap * 2)]; this.ni = [0, 0];
+    this.idx = [new Uint32Array(this.cap), new Uint32Array(this.cap)]; this.ni = [0, 0];
     this.fine = 0;                          // 1 while drawing what only shows up close
     this.low = false;                       // phones: no railings, shrubs or brackets
     this.y0 = 0; this.ao = 1; this.seed = 0; this.glow = 0; this.v0 = 0;
@@ -146,7 +146,11 @@ class Mesh {
     const core = this.ni[0], index = new Uint32Array(core + this.ni[1]), n = this.nv;
     index.set(this.idx[0].subarray(0, core)); index.set(this.idx[1].subarray(0, this.ni[1]), core);
     const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity], p = this.p.slice(0, n * 3);
-    for (let i = 0; i < p.length; i++) { const a = i % 3; if (p[i] < lo[a]) lo[a] = p[i]; if (p[i] > hi[a]) hi[a] = p[i]; }
+    for (let a = 0; a < 3; a++) {
+      let l = Infinity, h = -Infinity;
+      for (let i = a; i < p.length; i += 3) { const v = p[i]; if (v < l) l = v; if (v > h) h = v; }
+      lo[a] = l; hi[a] = h;
+    }
     return {
       position: p, normal: this.n.slice(0, n * 4), uv: this.uv.slice(0, n * 2), la: this.la.slice(0, n * 4), color: this.c.slice(0, n * 4), index, core,
       sphere: [...lo.map((v, a) => (v + hi[a]) / 2), Math.hypot(...lo.map((v, a) => (hi[a] - v) / 2))],
@@ -446,7 +450,12 @@ function porch(m, H, F, P) {
   // its base: the house's foundation, a stucco wall, or lattice between piers
   const base = !glazed && H.skirt === L.lattice ? L.lattice : H.skirt === L.lattice ? H.fndLayer : H.skirt, baseCol = base === L.lattice ? H.trim : base === H.fndLayer ? H.fndCol : H.wallCol;
   m.box(s0, s1, foot, y - 0.02, 0, D, base, baseCol, 'flr', L.board, H.deck, [0.55, 0.55, 0.9, 0.9]);
-  if (!glazed) m.box(s0 - 0.05, s1 + 0.05, y - 0.1, y, 0, D + 0.05, L.board, H.skirt === H.fndLayer ? CONCRETE : H.trim, 'flrt', H.skirt === H.fndLayer ? L.concrete : L.board, H.skirt === H.fndLayer ? CONCRETE : H.deck, 0.8);
+  const cement = H.skirt === H.fndLayer;
+  if (!glazed) {
+    m.box(s0 - 0.05, s1 + 0.05, y - 0.1, y, 0, D + 0.05, L.board, cement ? CONCRETE : H.trim, 'flr');
+    // (its floor in the shade of the roof, darker towards the house)
+    m.face([s0 - 0.05, y, D + 0.05, s1 + 0.05, y, D + 0.05, s1 + 0.05, y, 0, s0 - 0.05, y, 0], cement ? L.concrete : L.board, cement ? CONCRETE : H.deck, [0.72, 0.72, 0.36, 0.36]);
+  }
   const ds = D - 0.18, step = 0.75;
   if (glazed) {
     // closed in with windows all round over a knee wall: the porch most of these houses ended up with
@@ -1047,7 +1056,7 @@ function garageGeo(m, g, env) {
 
 /** A piece's houses and garages: { position, normal, uv, la, color, index, core (how much of the index the far view needs), sphere }. */
 export function buildHouses(T, env) {
-  const m = new Mesh(env.groundH);
+  const m = new Mesh(env.groundH, 1024 + T.h.length * 950 + T.g.length * 160);
   m.low = !!env.low;
   for (const h of T.h) houseGeo(m, h, env);
   for (const g of T.g) garageGeo(m, g, env);

@@ -729,6 +729,7 @@ export async function createCity({ scene, renderer, base, tex, lowPower = false 
   }
   /** Resolves once the tiles within r of (x, z) and the detail within detailR of it are built (the loading screen). */
   async function whenReady(x, z, r = 700, detailR = 450, onProgress = () => {}) {
+    houses.update({ x, y: groundH(x, z) + 2, z });
     for (;;) {
       stream(x, z);
       streamDetail(x, z);

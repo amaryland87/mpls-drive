@@ -64,7 +64,7 @@ export function createHouses({ tex, lowPower = false, anisotropy = 4 }) {
   mat.emissiveNode = mix(room.xyz.mul(room.w), cloth.mul(warm).mul(0.55), blind).mul(pane).mul(step(0.4, lit)).mul(cityUniforms.uInteriorGlow).mul(0.8)
     .add(wall.mul(warm).mul(lamp).mul(night).mul(3.2));
 
-  const near = new Set(), eye = new THREE.Vector3();
+  const near = new Set(), eye = new THREE.Vector3(NaN, 0, 0);      // (nowhere yet: everything's drawn)
   function mesh(A) {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(A.position, 3));
@@ -91,7 +91,7 @@ export function createHouses({ tex, lowPower = false, anisotropy = 4 }) {
   function show(m) {
     const c = m.geometry.boundingSphere.center;
     const d = Math.hypot(Math.max(0, Math.abs(c.x - eye.x) - 250), Math.max(0, Math.abs(c.z - eye.z) - 250), Math.max(0, eye.y - c.y - 40));
-    m.geometry.setDrawRange(0, d < FINE_R ? m.geometry.index.count : m.userData.core);
+    m.geometry.setDrawRange(0, d >= FINE_R ? m.userData.core : m.geometry.index.count);
   }
   function update(p) {
     eye.copy(p);

@@ -14,6 +14,9 @@ OpenStreetMap extract comes from Geofabrik, or OpenStreetMap France's US Midwest
 
 - `js/mpls-geo.js`: Mpls Drive's city builder (buildings, houses, streets, lamps, bridges, collision), with no three.js
   objects, so it runs in `js/mpls-worker.js`. Tiles are built off the main thread; the page only wraps the arrays.
+- `js/mpls-houses.js`: the houses and garages, each a bungalow, foursquare, Tudor, Cape, rambler, Queen Anne, duplex or
+  modern infill by what its record (footprint, eaves, ridge, roof, walls) most looks like; `js/mpls-house-mat.js`: their
+  one material, and their fine parts left out far off. Textures: `tex/house*.jpg` (tools/make_house_textures.py).
 - `js/mpls-city.js`: streams the 1 km tiles round the camera, and answers the engine's questions: ground and bridge
   height (`js/ground.js`), box colliders near a point, whole buildings for the sound.
 - `js/city-config.js`, `js/landmarks.js`, `js/nyc-geodata.js`: the names the engine imports from Manhattan's geography,
