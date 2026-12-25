@@ -436,6 +436,7 @@ class ThirdPersonControllerManager {
     const headLights = [];
     for (let i = 0; i < 2; i++) {
       const spot = createVehicleHeadlight();
+      Object.assign(spot, { angle: HEADLIGHTS.own.angle, distance: HEADLIGHTS.own.distance });
       chassisPivot.add(spot, spot.target);
       headLights.push(spot);
     }
@@ -494,7 +495,7 @@ class ThirdPersonControllerManager {
     e.shadow.scale.set(e.size[0] * 2.45, 1, e.size[1] * 2.24);
     e.chaseDistance = vehicle.chase[0]; e.chaseHeight = vehicle.chase[1];
     e.cameraTargetOffset.set(0, 0.5 + spec.height * 0.27, 0);
-    e.headLights.forEach((spot, i) => placeVehicleHeadlight(spot, spec, i ? 1 : -1));
+    e.headLights.forEach((spot, i) => placeVehicleHeadlight(spot, spec, i ? 1 : -1, null, HEADLIGHTS.own.pitch));
     e.ground = null; // stands up on its springs again at the next step
   }
 
@@ -1046,7 +1047,7 @@ class ThirdPersonControllerManager {
     if (car.headLights) {
       for (const spot of car.headLights) {
         // Accelerating does not change the headlamp output or range.
-        spot.intensity = HEADLIGHTS.intensity * beamScale;
+        spot.intensity = HEADLIGHTS.own.intensity * beamScale;
       }
     }
     const bike = this.entities.cyclist;

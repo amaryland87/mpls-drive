@@ -298,6 +298,8 @@ class Build {
     const yd = belt(zd + 0.1) - 0.03, w = inX(zd) - 0.01;
     const prof = [[cs.z1 - 0.13, yd + 0.02], [zd + 0.22, yd + 0.045], [zd + 0.06, yd + 0.03], [zd, yd - 0.02], [zd + 0.02, yd - 0.09], [zd + 0.08, yd - 0.12], [zd + 0.14, yd - 0.3]];
     m.sheet(prof.map(([z, y]) => [0, 0.35, 0.7, 1].map((f) => [w * f, y, z])), trim, { mirror: true });
+    // the cowl: closes the gap from the dash to the foot of the windscreen
+    m.sheet([[zd + 0.2, yd + 0.04, w], [cs.z1 - 0.05, cs.cut(cs.z1 - 0.05).ty - 0.012, cs.cut(cs.z1 - 0.05).beltX - 0.03]].map(([z, y, X]) => [0, 0.35, 0.7, 1].map((f) => [X * f, y, z])), 'dark', { mirror: true, two: true });
     m.sheet([[[0, y0, cs.z1 - 0.13], [inX(cs.z1 - 0.13), y0, cs.z1 - 0.13]], [[0, yd + 0.03, cs.z1 - 0.13], [inX(cs.z1 - 0.13), yd + 0.03, cs.z1 - 0.13]]], 'dark', { mirror: true });
     m.box([0, yd - 0.075, zd + 0.03], [w * 0.97, 0.012, 0.02], 'silver', { r: 0.006 });
     m.box([x, yd + 0.045, zd + 0.06], [0.17, 0.035, 0.05], trim, { r: 0.02, taper: [0.8, 0.7] });
@@ -331,7 +333,7 @@ class Build {
       }
     }
     this.eye = [x, ys + 0.62, rows[0][0] - 0.12];
-    m.box([0, cs.cut(s.cab.head).ty - 0.13, s.cab.head + 0.06], [0.11, 0.03, 0.012], 'dark', { r: 0.008 }); // rear-view mirror
+    m.box([0, cs.cut(s.cab.head).ty - 0.13, s.cab.head + 0.06], [0.085, 0.023, 0.01], 'dark', { r: 0.006 }); // rear-view mirror
     return this;
   }
 
@@ -442,7 +444,7 @@ class Build {
 
   /** Everything into the model. */
   done() {
-    const [eps, tol] = [[0.02, 0.45], [0.004, 0.12], [0.0007, 0.02]][this.detail];
+    const [eps, tol] = [[0.02, 0.45], [0.004, this.s.collide[1] > 5 ? 0.05 : 0.12], [0.0007, 0.02]][this.detail]; // (a bus's big flat sides show every kink)
     const same = (tag) => (this.names[tag] === undefined ? tag : this.names[tag]);
     for (const skin of [this.h, this.c]) if (skin) skin.simplify(eps, tol, same);
     this.m.skin(this.h, { ...this.names, clad: 'clad' });

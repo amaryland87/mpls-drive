@@ -56,7 +56,7 @@ const bus = {
       // mirrors on arms, the name and the fleet's number over the windows, the route by the door
       m.box([1.42, 2.1, 6.12], [0.09, 0.2, 0.07], 'clad', { r: 0.03, mirror: true });
       m.tube([[1.2, 2.55, 6.02], [1.36, 2.5, 6.14], [1.42, 2.28, 6.14]], 0.018, 0.018, 'clad', { mirror: true });
-      b.board([1.282, 0.72, 0.1], 1.5, 0.15, PICTURES.busSide, 'x');
+      b.board([1.282, 0.72, 1.55], 1.2, 0.12, PICTURES.busSide, 'x');
       b.board([-1.291, 2.55, 3.4], 0.5, 0.08, PICTURES.bus, '-x', 'decalLit');
     }
     // back: engine grille, lamps in columns, the route number
@@ -160,7 +160,7 @@ const plow = {
       // lamps above the blade, flags at its ends
       m.tube([[0.72, 0.95, 3.7], [0.72, 1.72, 3.72]], 0.02, 0.02, 'clad', { mirror: true });
       m.box([0.72, 1.76, 3.74], [0.13, 0.08, 0.06], 'clad', { r: 0.02, mirror: true }); m.box([0.72, 1.76, 3.795], [0.105, 0.06, 0.012], 'lens', { r: 0.01, mirror: true });
-      for (const x of [-1.58, 1.58]) { const p = at(x, 1.2, 0.14); m.tube([p, [p[0], p[1] + 0.55, p[2]]], 0.01, 0.01, 'steel'); m.box([p[0], p[1] + 0.48, p[2]], [0.012, 0.08, 0.1], 'orange', { r: 0 }); }
+      if (fine) for (const x of [-1.58, 1.58]) { const p = at(x, 1.2, 0.14); m.tube([p, [p[0], p[1] + 0.55, p[2]]], 0.012, 0.012, 'steel', { sides: 4 }); m.box([p[0], p[1] + 0.48, p[2]], [0.012, 0.08, 0.1], 'orange', { r: 0 }); }
     }
     b.plates(null, null);
     b.interior({ rows: [[1.05, 2]], x: 0.45, floor: 0.95, seatY: 1.42 });
