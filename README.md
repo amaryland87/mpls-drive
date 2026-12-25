@@ -1,8 +1,8 @@
 # Mpls Drive
 
-Minneapolis on [Slop New York](https://github.com/mrdoob/slop-newyork)'s engine (Mr.doob, MIT: see LICENSE). Everything
-but the city is Slop New York's, copied from commit `be65d0a`: the main loop, the controllers and car physics, the
-cameras, the traffic, the sound, the HUD and the CSS. Changes to those files are marked `[Mpls]`. three.js is pinned to
+Minneapolis on [Slop New York](https://github.com/mrdoob/slop-newyork)'s engine (Mr.doob, MIT: see LICENSE). It
+began as a copy of commit `be65d0a`, and the main loop, the renderer, the traffic's rules and the sound are still Slop New
+York's; the city, the vehicles, the game and the menus are not. Changes to those files are marked `[Mpls]`. three.js is pinned to
 one commit of its dev branch (index.html, js/mpls-shapeutils.js).
 
 Play it at [sometimesfunctional.com/mpls-drive](https://sometimesfunctional.com/mpls-drive/): the portfolio's build
@@ -14,6 +14,12 @@ OpenStreetMap extract comes from Geofabrik, or OpenStreetMap France's US Midwest
 
 - `js/mpls-geo.js`: Mpls Drive's city builder (buildings, houses, streets, lamps, bridges, collision), with no three.js
   objects, so it runs in `js/mpls-worker.js`. Tiles are built off the main thread; the page only wraps the arrays.
+- The ground (`city/ground.bin`) is the USGS 3DEP elevation model at 1 m, taken down to a 5 m grid with every street graded
+  into it, level from curb to curb: run `tools/grade_ground.py` after `tools/bake_tiles.py`. Far off it's drawn at half that.
+- `js/mpls-streets.js`: the streets as they're drawn: roadways with crowns, curbs, rounded corners, boulevards, sidewalks
+  and markings, from the tiles' own street lines. `city.walkY` is the height of what you'd stand on.
+- `js/mpls-weather.js` is summer, fall and winter, and clear, cloudy and wet; `js/mpls-snow.js` lays the snow on every
+  material (`snowed`) and turns or bares the trees, by shared uniforms, so nothing is built twice.
 - `js/mpls-houses.js`: the houses and garages, each a bungalow, foursquare, Tudor, Cape, rambler, Queen Anne, duplex or
   modern infill by what its record (footprint, eaves, ridge, roof, walls) most looks like; `js/mpls-house-mat.js`: their
   one material, and their fine parts left out far off. Textures: `tex/house*.jpg` (tools/make_house_textures.py).
@@ -25,6 +31,16 @@ OpenStreetMap extract comes from Geofabrik, or OpenStreetMap France's US Midwest
   `tools/bake_roads.mjs`.
 - `js/mpls-map.js`: the radar and the full map: water, parks and land read from the overview, the street graph and its
   names over them, the route and the jobs.
+
+The vehicles:
+
+- `js/vehicle-list.js` is the garage: nine vehicles and the numbers they drive by. `js/vehicle-drive.js` is the physics, with
+  no three.js in it: `node tools/test_vehicle.mjs` times each one to 60, brakes, corners, slides and climbs a curb.
+- `js/vehicle-designs.js` and `vehicle-heavies.js` draw their shapes in code on `vehicle-body.js`, `vehicle-build.js` and
+  `vehicle-mesh.js`; `js/mpls-vehicles.js` gives them paint, glass, plates and lamps, and `vehicle-fleet.js` is the traffic
+  made from the same designs.
+- `js/mpls-debris.js`: signs, bins, hydrants and mailboxes that a car hits are cut out of the city's meshes and fly off.
+  Street lamps, signals and grown trees stop it.
 
 The game:
 
@@ -120,6 +136,8 @@ rather than bouncing back off it as off a wall (`js/controllers.js`).
 
 Loading: three.js and the city's index, ground and street graph are preloaded from index.html, and the tiles round
 where you start are fetched and built in the worker while the page works out the traffic's lanes.
+
+Data: OpenStreetMap contributors (ODbL), USGS 3DEP, the City of Minneapolis, Hennepin County, Metro Transit.
 
 The count of people who've played (on the title screen, `js/play-count.js`) is kept by [Abacus](https://abacus.jasoncameron.dev),
 once per browser.
