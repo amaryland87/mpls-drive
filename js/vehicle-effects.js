@@ -45,8 +45,8 @@ export class VehicleEffects {
     smoke.scaleNode = vec2(p.w, p.w);
     const q = uv().sub(0.5).mul(2), r = length(q);
     // a lumpy edge, different for each
-    const lump = sin(q.x.mul(5).add(look.y.mul(40))).mul(sin(q.y.mul(6).sub(look.y.mul(23)))).mul(0.16).add(sin(q.x.add(q.y).mul(11).add(look.y.mul(71))).mul(0.06));
-    const day = mix(color(0xc4c7ca), color(0xf6f9fd), look.z), dark = mix(color(0x3b4048), color(0x59636f), look.z); // smoke; powder and spray are whiter
+    const lump = sin(q.x.mul(5).add(look.y.mul(40))).mul(sin(q.y.mul(6).sub(look.y.mul(23)))).mul(0.16).add(sin(q.x.sub(q.y).mul(4.3).add(look.y.mul(71))).mul(0.08));
+    const day = mix(color(0xc4c7ca), color(0xdde9f8), look.z), dark = mix(color(0x3b4048), color(0x59636f), look.z); // smoke; powder and spray are whiter
     smoke.colorNode = mix(day, dark, smoothstep(0.55, 1.3, cityUniforms.uInteriorGlow)).mul(float(0.86).add(q.y.mul(0.14)));
     smoke.opacityNode = look.x.mul(smoothstep(1.0, 0.15, r.add(lump)));
     smoke.mrtNode = keepGBuffer;
