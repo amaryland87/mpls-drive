@@ -111,7 +111,9 @@ class GamepadControls {
     const edge = (i) => pressed[i] && !this.previousButtons[i] && !this.suppressedButtons[i];
     const held = (i) => pressed[i] && !this.suppressedButtons[i];
     // Capture edges before callbacks: changing mode or opening the map may synchronously call reset().
-    const toggleMap = edge(9), closeMap = edge(1);
+    // [Mpls] Start is the menu and Back the map; X starts the job you're at, D-pad left is the phone, right tries again
+    const toggleMap = edge(8), menu = edge(9), phone = edge(14), again = edge(15), use = edge(2), back = edge(1), ok = edge(0);
+    const move = [edge(12), edge(13), edge(14), edge(15)];
     const cycleMode = Number(Boolean(edge(5))) - Number(Boolean(edge(4)));
     const cycleCamera = edge(3), recenter = edge(11);
     this.previousButtons = pressed;
@@ -130,12 +132,27 @@ class GamepadControls {
       this.callbacks.onToggleMap?.();
       return;
     }
-    if (!this.enabled) {
+    if (menu) {
       this.controller.clearGamepadInput();
-      for (let i = 0; i < BUTTON_COUNT; i++) if (i !== 1 && i !== 9) this.suppressedButtons[i] = pressed[i];
-      if (closeMap) this.callbacks.onCloseMap?.();
+      this.callbacks.onMenu?.();
       return;
     }
+    if (!this.enabled) {
+      this.controller.clearGamepadInput();
+      // [Mpls] In a menu: the D-pad or the left stick moves, A chooses, B goes back
+      const s = stick(pad, 0), dir = move[0] ? 'up' : move[1] ? 'down' : move[2] ? 'left' : move[3] ? 'right'
+        : Math.hypot(s.x, s.y) < 0.4 ? null : Math.abs(s.y) > Math.abs(s.x) ? (s.y < 0 ? 'up' : 'down') : s.x < 0 ? 'left' : 'right';
+      this.stickWait = Math.max(0, (this.stickWait || 0) - dt);
+      const pushed = move.some(Boolean);
+      if (!dir) this.stickWait = 0;
+      else if (pushed || !this.stickWait) { this.stickWait = 0.24; this.callbacks.onMenuMove?.(dir); }
+      if (ok) this.callbacks.onMenuMove?.('ok');
+      if (back) this.callbacks.onMenuMove?.('back');
+      return;
+    }
+    if (phone) { this.callbacks.onPhone?.(); return; }
+    if (again) { this.callbacks.onAgain?.(); return; }
+    if (use && this.callbacks.onUse?.()) return;
     if (cycleMode) this.callbacks.onCycleMode?.(cycleMode);
     if (revision !== this.revision) return;
     if (cycleCamera) this.callbacks.onCycleCamera?.(1);
@@ -158,6 +175,7 @@ class GamepadControls {
     // [Mpls] A is the car's handbrake (drift)
     this.controller.setGamepadInput('up', mode === 'person' || mode === 'car' ? Number(Boolean(held(0))) : Math.max(0, vertical));
     this.controller.setGamepadInput('down', Math.max(0, -vertical));
+    this.controller.setGamepadInput('boost', mode === 'car' ? Number(Boolean(held(1))) : 0); // [Mpls] B is the boost
     const zoom = Number(Boolean(held(13))) - Number(Boolean(held(12)));
     this.camera.applyGamepadInput(look.x, look.y, zoom, Number.isFinite(dt) ? Math.max(0, Math.min(0.1, dt)) : 0);
   }

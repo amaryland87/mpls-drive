@@ -1,8 +1,8 @@
 # Mpls Drive
 
-Minneapolis on [Slop New York](https://github.com/mrdoob/slop-newyork)'s engine (Mr.doob, MIT: see LICENSE). Everything
-but the city is Slop New York's, copied from commit `be65d0a`: the main loop, the controllers and car physics, the
-cameras, the traffic, the sound, the HUD and the CSS. Changes to those files are marked `[Mpls]`. three.js is pinned to
+Minneapolis on [Slop New York](https://github.com/mrdoob/slop-newyork)'s engine (Mr.doob, MIT: see LICENSE). It
+began as a copy of commit `be65d0a`, and the main loop, the renderer, the traffic's rules and the sound are still Slop New
+York's; the city, the vehicles, the game and the menus are not. Changes to those files are marked `[Mpls]`. three.js is pinned to
 one commit of its dev branch (index.html, js/mpls-shapeutils.js).
 
 Play it at [sometimesfunctional.com/mpls-drive](https://sometimesfunctional.com/mpls-drive/): the portfolio's build
@@ -14,13 +14,50 @@ OpenStreetMap extract comes from Geofabrik, or OpenStreetMap France's US Midwest
 
 - `js/mpls-geo.js`: Mpls Drive's city builder (buildings, houses, streets, lamps, bridges, collision), with no three.js
   objects, so it runs in `js/mpls-worker.js`. Tiles are built off the main thread; the page only wraps the arrays.
+- The ground (`city/ground.bin`) is the USGS 3DEP elevation model at 1 m, taken down to a 5 m grid with every street graded
+  into it, level from curb to curb: run `tools/grade_ground.py` after `tools/bake_tiles.py`. Far off it's drawn at half that.
+- `js/mpls-streets.js`: the streets as they're drawn: roadways with crowns, curbs, rounded corners, boulevards, sidewalks
+  and markings, from the tiles' own street lines. `city.walkY` is the height of what you'd stand on.
+- `js/mpls-weather.js` is summer, fall and winter, and clear, cloudy and wet; `js/mpls-snow.js` lays the snow on every
+  material (`snowed`) and turns or bares the trees, by shared uniforms, so nothing is built twice.
+- `js/mpls-houses.js`: the houses and garages, each a bungalow, foursquare, Tudor, Cape, rambler, Queen Anne, duplex or
+  modern infill by what its record (footprint, eaves, ridge, roof, walls) most looks like; `js/mpls-house-mat.js`: their
+  one material, and their fine parts left out far off. Textures: `tex/house*.jpg` (tools/make_house_textures.py).
 - `js/mpls-city.js`: streams the 1 km tiles round the camera, and answers the engine's questions: ground and bridge
   height (`js/ground.js`), box colliders near a point, whole buildings for the sound.
 - `js/city-config.js`, `js/landmarks.js`, `js/nyc-geodata.js`: the names the engine imports from Manhattan's geography,
   with Minneapolis behind them.
 - `js/mpls-traffic.js`: Slop New York's traffic on `data/roads.json`, the street graph baked by
   `tools/bake_roads.mjs`.
-- `js/mpls-map.js`: the radar and full map, with NYC's controls and look.
+- `js/mpls-map.js`: the radar and the full map: water, parks and land read from the overview, the street graph and its
+  names over them, the route and the jobs.
+
+The vehicles:
+
+- `js/vehicle-list.js` is the garage: nine vehicles and the numbers they drive by. `js/vehicle-drive.js` is the physics, with
+  no three.js in it: `node tools/test_vehicle.mjs` times each one to 60, brakes, corners, slides and climbs a curb.
+- `js/vehicle-designs.js` and `vehicle-heavies.js` draw their shapes in code on `vehicle-body.js`, `vehicle-build.js` and
+  `vehicle-mesh.js`; `js/mpls-vehicles.js` gives them paint, glass, plates and lamps, and `vehicle-fleet.js` is the traffic
+  made from the same designs.
+- `js/mpls-debris.js`: signs, bins, hydrants and mailboxes that a car hits are cut out of the city's meshes and fly off.
+  Street lamps, signals and grown trees stop it.
+
+The game:
+
+- `js/mpls-game.js` is the rules and the state: rides, delivery runs, street circuits, driving skills, money, levels and
+  cars. It draws nothing, so `node tools/test_game.mjs` plays one of every kind of job on the real streets, and every
+  circuit. Who wants to go where, the circuits, their medal times and the levels are in `js/mpls-missions.js`.
+- `js/mpls-nav.js` finds the way on `data/roads.json` (A*, one-way aware) with turn-by-turn steps. The street names come
+  from `data/street-names.json`, which goes by the links' order: run `node tools/bake_names.mjs` after every
+  `tools/bake_roads.mjs`, or the routes go nameless.
+- `js/mpls-ui.js` is the title, the menus, the phone, the garage, photo mode and the HUD (`css/style.css` for what
+  index.html holds, `css/menus.css` for the rest). It and the game load after the first frame.
+- `js/mpls-markers.js` puts the rings, gates and the route's line on the street; `js/mpls-places.js` has the landmarks
+  and a sentence on each.
+- The season and the sky (`js/mpls-weather.js`) are chosen in Settings, the menu and photo mode, and saved. Rain, ice and
+  snow leave less grip, pay more and allow longer (`conditions` in `js/mpls-game.js`).
+- `js/mpls-quality.js`: the quality levels, and the automatic one that follows the frame rate. `js/mpls-save.js`: the
+  settings and the saved game, in this browser's localStorage.
 
 Also Minneapolis's own: `js/mpls-blocks.js` (city blocks from the street graph, for the pedestrians),
 `js/mpls-signals.js` (signal heads at the signalled corners), `js/mpls-places.js` (the places to find), and water on
@@ -56,7 +93,16 @@ Dressed from the city's own records (`tools/fetch_city.py`, `bake_transit.py`):
   city's lights near (Xcel Energy owns those, and they aren't in its data) keep cobra heads every 70 m (100 m off the main
   streets). None stands in a street: `fitLamps` (`js/mpls-geo.js`) moves one that would past the curb.
 - Traffic signals are at the corners OpenStreetMap has them (`data/roads.json` signals).
-- Street furniture (`mpls-geo.js` furnitureGeo): the city's hydrants and Nice Ride docks, a sign at every Metro Transit
+- Shops (`js/mpls-shops.js`, `data/shops.json`): OpenStreetMap's named shops, cafes and offices, each on the wall it
+  faces the street from (`tools/bake_shops.mjs`) under a sign with its name, with its kind of window, awning and room
+  behind the glass; the street floors between them have shopfronts without names. The lettering's typefaces are in
+  `tex/fonts/` (Google Fonts, SIL Open Font License).
+- The bigger buildings (`js/mpls-buildings.js`): brick commercial blocks, walk-ups with sunrooms, North Loop warehouses,
+  five-over-ones, precast slabs and glass towers, told apart by height, footprint, age of the district and the survey's
+  wall, in the texture layers `tools/make_shop_textures.py` draws (`tex/shop*`, from ambientCG's CC0 brick, stone and
+  concrete). Downtown's skyways are OpenStreetMap's, glazed and trussed over the streets. A building that stands over a
+  roadway has a portal there, where its collision is open too (`outOfStreets`).
+- Street furniture (`js/mpls-furniture.js`): the city's hydrants and Nice Ride docks, a sign at every Metro Transit
   bus stop and a shelter where OpenStreetMap has one, the light rail's platform canopies, and OpenStreetMap's benches,
   litter bins, mailboxes, wooden utility poles and bike racks.
 - Streets are asphalt, concrete or brick as the city's pavement map has them (`createPavedStreetMaterial`), with bike
@@ -91,7 +137,10 @@ rather than bouncing back off it as off a wall (`js/controllers.js`).
 Loading: three.js and the city's index, ground and street graph are preloaded from index.html, and the tiles round
 where you start are fetched and built in the worker while the page works out the traffic's lanes.
 
-The count of people who've played (top left, `js/play-count.js`) is kept by [Abacus](https://abacus.jasoncameron.dev),
+Data: OpenStreetMap contributors (ODbL), USGS 3DEP, the City of Minneapolis, Hennepin County, Metro Transit.
+
+The count of people who've played (on the title screen, `js/play-count.js`) is kept by [Abacus](https://abacus.jasoncameron.dev),
 once per browser.
 
-Add `#debug` to the URL for a test hook (`window.__mpls`).
+Add `#debug` to the URL for a test hook (`window.__mpls`, with the game as `.game`) and to skip the title;
+`?title#debug` keeps the title.

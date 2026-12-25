@@ -181,7 +181,7 @@ class CityAudioSources {
       } else {
         // Inactive bicycles stop updating and are silent, even if their stored speed is left over from riding.
         if (!player && entity.type === 'cyclist') continue;
-        const kind = entity.type === 'car' ? 'sedan' : entity.type;
+        const kind = entity.type === 'car' ? entity.engineKind || 'sedan' : entity.type;
         const helicopter = kind === 'helicopter';
         const verticalSpeed = player && helicopter ? helicopterVerticalSpeed(entity) : 0;
         const load = player ? helicopter ? helicopterLoad(entity, keys, verticalSpeed) : driveLoad(keys, entity.speed, kind === 'cyclist') : 0;
@@ -209,7 +209,7 @@ class CityAudioSources {
     for (let i = 0; i < this.peds.length; i++) {
       const ped = this.peds[i];
       if (!ped.placed) continue;
-      const y = ground.at(ped.x, ped.z, Infinity) + 0.02; // [Mpls] on the hills, sidewalk or crosswalk
+      const y = ground.walk(ped.x, ped.z, Infinity) + 0.02; // [Mpls] on the hills, sidewalk or crosswalk
       this.person(ped, ped.x, y, ped.z, ped.v, true, ped.rig);
     }
     for (let i = 0; i < this.signalSites.length; i++) {

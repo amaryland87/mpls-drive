@@ -1,21 +1,6 @@
 import * as THREE from 'three/webgpu';
 import {
-  Fn,
-  float,
-  vec3,
-  vec4,
-  uniform,
-  mix,
-  fog,
-  pmremTexture,
-  positionWorld,
-  cameraPosition,
-  length,
-  normalize,
-  max,
-  exp,
-  abs,
-  select
+  Fn, float, vec3, vec4, uniform, mix, fog, pmremTexture, positionWorld, cameraPosition, length, normalize, max, exp, abs, select, smoothstep, positionView
 } from 'three/tsl';
 import { SkyMesh } from 'three/addons/objects/SkyMesh.js';
 import { SunLight } from 'three/addons/lights/SunLight.js';
@@ -24,25 +9,27 @@ import { cityUniforms } from './tsl-materials.js';
 
 // Atmospheric sky, environment lighting, sunlight and time-of-day presets.
 
+// [Mpls] The sun goes round by the south, as it does at 45 north (Slop New York's stood in the north-west), under a clear
+// Upper Midwest sky: less of its blue in the shade than Manhattan's haze gave.
 const TIME_PRESETS = {
   golden: {
     id: 'golden',
-    sunDir: new THREE.Vector3(-0.44, 0.58, -0.68).normalize(),
-    sunColor: 0xffca92,
-    sunIntensity: 5.8,
-    hemiSky: 0x9abbe6,
-    hemiGround: 0xc88a62, // Warm terracotta / limestone upward canyon bounce
-    hemiIntensity: 1.48,
+    sunDir: new THREE.Vector3(-0.80, 0.40, 0.45).normalize(),
+    sunColor: 0xffc78c,
+    sunIntensity: 6.2,
+    hemiSky: 0xb9c6da,
+    hemiGround: 0xa58a70,
+    hemiIntensity: 1.7,
     skyTop: 0x2c568c,
     skyHorizon: 0xebd1b5,
     fogColor: 0xdcc5ae,
     fogDensity: 0.00024,
     interiorGlow: 0.48,
-    roadWetness: 0.28,
-    envIntensity: 0.54,
+    roadWetness: 0.04,
+    envIntensity: 0.60,
     canyonBounce: 0.52,
-    turbidity: 8.0,
-    rayleigh: 2.8,
+    turbidity: 6.0,
+    rayleigh: 1.5,
     mieCoefficient: 0.008,
     mieDirectionalG: 0.88,
     cloudCoverage: 0.36,
@@ -52,22 +39,22 @@ const TIME_PRESETS = {
   },
   midday: {
     id: 'midday',
-    sunDir: new THREE.Vector3(-0.34, 0.82, -0.46).normalize(),
+    sunDir: new THREE.Vector3(0.22, 0.84, 0.50).normalize(),
     sunColor: 0xfff5e8,
-    sunIntensity: 6.6,
-    hemiSky: 0xaad2ff,
-    hemiGround: 0xb89678, // Warm sunlit masonry & pavement bounce
-    hemiIntensity: 1.58,
+    sunIntensity: 6.8,
+    hemiSky: 0xc9d6e8,
+    hemiGround: 0xa39a8c,
+    hemiIntensity: 1.25,
     skyTop: 0x225ea8,
     skyHorizon: 0xc8dff5,
     fogColor: 0xc6dcf2,
     fogDensity: 0.00018,
     interiorGlow: 0.24,
-    roadWetness: 0.08,
-    envIntensity: 0.58,
+    roadWetness: 0.0,
+    envIntensity: 0.52,
     canyonBounce: 0.58,
-    turbidity: 6.5,
-    rayleigh: 2.4,
+    turbidity: 3.2,
+    rayleigh: 1.15,
     mieCoefficient: 0.006,
     mieDirectionalG: 0.86,
     cloudCoverage: 0.32,
@@ -77,7 +64,7 @@ const TIME_PRESETS = {
   },
   twilight: {
     id: 'twilight',
-    sunDir: new THREE.Vector3(-0.52, 0.36, -0.77).normalize(),
+    sunDir: new THREE.Vector3(-0.86, 0.26, 0.40).normalize(),
     sunColor: 0xff9466,
     sunIntensity: 3.1,
     hemiSky: 0x4c6ca8,
@@ -88,11 +75,11 @@ const TIME_PRESETS = {
     fogColor: 0x353c58,
     fogDensity: 0.00032,
     interiorGlow: 1.25,
-    roadWetness: 0.55,
+    roadWetness: 0.30,
     envIntensity: 0.36,
     canyonBounce: 0.32,
     turbidity: 9.5,
-    rayleigh: 3.4,
+    rayleigh: 2.6,
     mieCoefficient: 0.010,
     mieDirectionalG: 0.90,
     cloudCoverage: 0.40,
@@ -102,7 +89,7 @@ const TIME_PRESETS = {
   },
   midnight: {
     id: 'midnight',
-    sunDir: new THREE.Vector3(0.42, 0.68, -0.60).normalize(),
+    sunDir: new THREE.Vector3(0.42, 0.68, 0.60).normalize(),
     sunColor: 0x8cb0e8,
     sunIntensity: 1.45,
     hemiSky: 0x263a62,
@@ -113,7 +100,7 @@ const TIME_PRESETS = {
     fogColor: 0x0c1424,
     fogDensity: 0.00036,
     interiorGlow: 1.55,
-    roadWetness: 0.62,
+    roadWetness: 0.42,
     envIntensity: 0.30,
     canyonBounce: 0.18,
     turbidity: 4.0,
@@ -164,10 +151,11 @@ class LightingSystem {
     this.uSkyExposure = uniform(0.148);
     this.uNightFactor = uniform(0.0);
     this.uNightSkyColor = uniform(new THREE.Color(0x0b1528));
+    this.uOvercast = uniform(new THREE.Vector4(0, 0, 0, 0));   // [Mpls] a flat grey lid: its colour, and how much of it
     const rawSkyNode = this.sky.material.colorNode;
     this.sky.material.colorNode = Fn(() => {
       const raw = rawSkyNode;
-      const dayCol = raw.rgb.mul(this.uSkyExposure);
+      const dayCol = mix(raw.rgb.mul(this.uSkyExposure), this.uOvercast.xyz, this.uOvercast.w);
       const finalSky = mix(dayCol, this.uNightSkyColor, this.uNightFactor);
       return vec4(finalSky, float(1.0));
     })();
@@ -202,6 +190,9 @@ class LightingSystem {
     // Suppress shadow acne along the surface normal in world units
     // so short casters like cars, curbs, tree trunks, and pedestrians keep crisp contact shadows
     this.sunLight.shadow.normalBias = 0.05;
+    // [Mpls] and more of it, along the light, in the far cascade, whose texels are a third of a metre: a low sun striped the
+    // flat roofs with it
+    this.sunLight.shadow.biasNode = mix(float(-0.0001), float(-0.0012), smoothstep(45, 110, positionView.z.negate()));
     this.scene.add(this.sunLight);
 
     // Subtle Hemisphere Sky + Warm Terracotta/Limestone Ground Bounce Fill
@@ -292,7 +283,48 @@ class LightingSystem {
     cityUniforms.uCanyonBounce.value = p.canyonBounce;
 
     this.scene.environmentIntensity = p.envIntensity;
+    this.applyWeather(p);
     this.bakeEnvironmentMap();
+  }
+
+  /** [Mpls] The shadow maps' size (js/mpls-quality.js), never over what start-up chose; the map is remade on the next frame */
+  setShadowQuality(tile) {
+    this.shadowTile ??= this.sunLight.shadow.mapSize.x;
+    const size = Math.min(tile, this.shadowTile);
+    this.sunLight.shadow.mapSize.set(size, size);
+  }
+
+  /**
+   * [Mpls] The weather (mpls-weather.js), over whichever time of day it is: { winter, cloud, wet, haze }, each 0 to 1 but
+   * winter (a low sun, and light coming up off the snow). It shows at the next applyPreset(id, true).
+   */
+  setWeather(w) { this.weather = w; }
+
+  applyWeather(p) {
+    const w = this.weather;
+    if (!w) return;
+    const day = 1 - p.nightFactor, mix = (a, b, t) => a + (b - a) * t;
+    const sun = this.sunLight.position;
+    if (w.winter && p.id === 'midday') sun.set(0.24, 0.42, 0.87).normalize();
+    this.sky.sunPosition.value.copy(sun);
+    cityUniforms.uSkySunDir.value.copy(sun);
+    this.sunLight.updateMatrixWorld();
+    this.sunLight.intensity *= mix(1, 0.10, w.cloud);
+    this.sunLight.color.lerp(new THREE.Color(0xffffff), w.cloud * 0.7);
+    this.hemiLight.intensity *= mix(1, 1.75, w.cloud * day);
+    this.hemiLight.color.lerp(new THREE.Color(0xdfe3e8), w.cloud * day);
+    if (w.winter) this.hemiLight.groundColor.lerp(new THREE.Color(0xdde4ee), 0.7 * day);
+    const lid = { midday: 1, golden: 0.62, twilight: 0.16, midnight: 0.05 }[p.id] ?? 0.6;
+    this.uOvercast.value.set(0.50 * lid, 0.535 * lid, 0.58 * lid, w.cloud * 0.86);
+    this.sky.cloudCoverage.value = mix(p.cloudCoverage, 0.95, w.cloud);
+    this.sky.cloudDensity.value = mix(p.cloudDensity, 0.95, w.cloud);
+    this.sky.turbidity.value = mix(p.turbidity, 12, w.cloud);
+    this.sky.rayleigh.value = mix(p.rayleigh, 0.5, w.cloud * day);
+    const fog = p.fogDensity * mix(1, 9, w.haze) * mix(1, 1.6, w.cloud);
+    this.scene.fog.density = fog;
+    if (this.uFogDensity) this.uFogDensity.value = fog;
+    cityUniforms.uRoadWetness.value = Math.max(w.winter ? 0.12 : p.roadWetness, w.wet * 0.75);
+    if (w.cloud > 0.5) cityUniforms.uInteriorGlow.value = Math.max(p.interiorGlow, 0.5);
   }
 
   update(focusPos) {

@@ -4,6 +4,7 @@
 // them (bake_roads.mjs signals; failing those, where main streets meet), and the buses keep to Metro Transit's routes.
 import * as THREE from 'three/webgpu';
 import { GEO } from './nyc-geodata.js';
+import { setStreets } from './mpls-streets.js';
 import { setBlockLookup, setPedestrianShare, setSidewalkLookup } from './city-config.js';
 import { buildBlocks, buildSidewalks } from './mpls-blocks.js';
 import { createTrafficSystem, setTrafficDensity, setBusRoutes } from './traffic.js';
@@ -33,6 +34,7 @@ const COLLECTOR = 10;
 export async function createMplsTraffic(scene, url) {
   const graph = await fetch(url).then((r) => { if (!r.ok) throw new Error('roads: ' + r.status); return r.json(); });
   GEO.roadGraph = graph;
+  setStreets(graph);
   // The city blocks the pedestrians walk round
   setBlockLookup(buildBlocks(graph));
   // ...on the sidewalks drawn along the streets (mpls-geo.js), not on the streets themselves

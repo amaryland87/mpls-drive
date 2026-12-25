@@ -2,8 +2,11 @@
 // for a tile, this fetches its data and map image, builds its big buildings, collision and surface map, and sends
 // them back as transferable typed arrays; then, piece by piece as the camera comes near, the houses, streets, lamps
 // and trees. The page (mpls-city.js) only wraps the arrays in geometries.
-import { setGround, setPalette, buildTile, buildDetail, groundGrid, waterArrays, cityXZ, ROAD_KINDS, fitTrees, fitLamps, bridgeList, bridgeMeshes, setDecks } from './mpls-geo.js';
+import { roadOf, setStreets } from './mpls-streets.js';
+import { groundH, setGround, setHeroes, setPalette, buildTile, buildDetail, groundGrid, waterArrays, cityXZ, ROAD_KINDS, fitTrees, fitLamps, fitStreetside, bridgeList, bridgeMeshes, setDecks, packMeshes } from './mpls-geo.js';
 import { buildSidewalks } from './mpls-blocks.js';
+import { setCityFronts, shopsFromHouses } from './mpls-buildings.js';
+import { drawSigns, loadSignFonts } from './mpls-shops.js';
 
 const tiles = new Map();       // key -> { raw: piece -> detail records, atlas }
 let base = '';
@@ -64,15 +67,13 @@ function readSurface(bitmap, wet) {
   return surface;
 }
 
-// The tile as the maps draw it (mpls-map.js), in Slop New York's graphite palette: footprints, then paths, local
-// streets, main streets and freeways, MAP_PX pixels across the tile, drawn once here rather than on every redraw.
+// What the maps lay over their own ground (mpls-map.js draws the land, the water and the streets): footprints and paths,
+// MAP_PX pixels across the tile, clear between, drawn once here rather than on every redraw.
 const MAP_PX = 768;
-const MAPC = { land: '#151a20', buildings: '#262c35', path: '#24302a', local: '#323a45', main: '#3a434f', highway: '#b27a35' };
+const MAPC = { buildings: '#20394a', path: '#2b5145' };
 function mapImage(map, x0, z0, tile) {
   const c = new OffscreenCanvas(MAP_PX, MAP_PX), g = c.getContext('2d');
   const k = MAP_PX / tile;
-  g.fillStyle = MAPC.land;
-  g.fillRect(0, 0, MAP_PX, MAP_PX);
   g.setTransform(k, 0, 0, k, -x0 * k, -z0 * k);
   const S = map.shapes;
   g.beginPath();
@@ -85,20 +86,34 @@ function mapImage(map, x0, z0, tile) {
   g.fill();
   g.lineCap = g.lineJoin = 'round';
   const R = map.roads;
-  for (const [cls, col] of [['path', MAPC.path], ['local', MAPC.local], ['main', MAPC.main], ['highway', MAPC.highway]]) {
-    g.strokeStyle = col;
-    for (let i = 0; i < R.length;) {
-      const kind = ROAD_KINDS[R[i]], w = R[i + 1], n = R[i + 2];
-      i += 3;
-      const which = kind === 'path' ? 'path' : /^(motorway|trunk)/.test(kind) ? 'highway' : /^(primary|secondary)/.test(kind) ? 'main' : 'local';
-      if (which !== cls) { i += n * 2; continue; }
-      g.beginPath();
-      for (let e = 0; e < n; e++, i += 2) (e ? g.lineTo : g.moveTo).call(g, R[i], R[i + 1]);
-      g.lineWidth = Math.max(kind === 'path' ? 1.5 : w, 2.4 / k);
-      g.stroke();
-    }
+  g.strokeStyle = MAPC.path;
+  for (let i = 0; i < R.length;) {
+    const kind = ROAD_KINDS[R[i]], n = R[i + 2];
+    i += 3;
+    if (kind !== 'path') { i += n * 2; continue; }
+    g.beginPath();
+    for (let e = 0; e < n; e++, i += 2) (e ? g.lineTo : g.moveTo).call(g, R[i], R[i + 1]);
+    g.lineWidth = Math.max(1.5, 2.4 / k);
+    g.stroke();
   }
   return c.transferToImageBitmap();
+}
+
+/** Specks of land wholly in the water, under some 900 m2 (labels, bridges and their shadows on the map), are water; islands stay. */
+function fillWater(surface) {
+  const N = SURF_N, seen = new Uint8Array(N * N), MOST = 240;
+  for (let s = 0; s < N * N; s++) {
+    if (seen[s] || surface[s] === 2) continue;
+    const list = [s];
+    let shut = true;
+    seen[s] = 1;
+    for (let k = 0; k < list.length; k++) {
+      const c = list[k], i = c % N, j = (c / N) | 0;
+      if (!i || !j || i === N - 1 || j === N - 1) shut = false;
+      for (const d of [i ? c - 1 : -1, i < N - 1 ? c + 1 : -1, j ? c - N : -1, j < N - 1 ? c + N : -1]) if (d >= 0 && !seen[d] && surface[d] !== 2) { seen[d] = 1; list.push(d); }
+    }
+    if (shut && list.length <= MOST && !list.some((c) => surface[c] === 0)) for (const c of list) surface[c] = 2;
+  }
 }
 
 async function loadTile({ key, x0, z0, tile, small }) {
@@ -113,9 +128,41 @@ async function loadTile({ key, x0, z0, tile, small }) {
   const cell = (v, o) => Math.min(SURF_N - 1, Math.max(0, Math.floor((v - o) / tile * SURF_N)));
   const at = (x, z) => cell(z, z0) * SURF_N + cell(x, x0);
   fitTrees(data, x0, z0, tile, { wetAt: (x, z) => wet[at(x, z)] === 1, grassAt: (x, z) => surface[at(x, z)] === 0, sidewalkAt: await sidewalks, bridges });
+  fitStreetside(data);
+  // The map has the bridges painted on the river: under a deck, with water at the same level either side, it's water
+  const was = surface.slice(), px = tile / SURF_N;
+  for (const br of bridges) {
+    const x2 = br.ax + br.ux * br.L, z2 = br.az + br.uz * br.L, r = br.w / 2 + 3;
+    if (Math.max(br.ax, x2) < x0 - r || Math.min(br.ax, x2) > x0 + tile + r || Math.max(br.az, z2) < z0 - r || Math.min(br.az, z2) > z0 + tile + r) continue;
+    const inside = (x, z) => x >= x0 && x < x0 + tile && z >= z0 && z < z0 + tile;
+    const shore = (x, z, sg, h) => {
+      for (const o of [3, 8, 16, 28, 44]) {
+        const qx = x - br.uz * (r + o) * sg, qz = z + br.ux * (r + o) * sg;
+        if (inside(qx, qz) && was[at(qx, qz)] === 2) return Math.abs(groundH(qx, qz) - h) < 0.6;
+      }
+      return false;
+    };
+    for (let t = 0; t <= br.L; t += px * 0.7) {
+      const cx = br.ax + br.ux * t, cz = br.az + br.uz * t;
+      for (let o = -r; o <= r; o += px * 0.7) {
+        const x = cx - br.uz * o, z = cz + br.ux * o;
+        if (!inside(x, z) || surface[at(x, z)] === 2) continue;
+        const h = groundH(x, z), a = shore(cx, cz, 1, h), b = shore(cx, cz, -1, h);
+        if (a && b) surface[at(x, z)] = 2;
+      }
+    }
+  }
+  // A street on the ground is never under water, whatever the map's blue says (creeks in culverts, causeways)
+  for (let j = 0, k = 0; j < SURF_N; j++) for (let i = 0; i < SURF_N; i++, k++) {
+    if (surface[k] === 2 && roadOf(x0 + (i + 0.5) * tile / SURF_N, z0 + (j + 0.5) * tile / SURF_N, 2, -1, false)) surface[k] = 1;
+  }
+  fillWater(surface);
+  // no street lamp stands in the river (they were on its bridges)
+  if (data.lp) data.lp = data.lp.filter((_, i) => { const k = i - i % 4; return surface[at(data.lp[k] / 10, data.lp[k + 1] / 10)] !== 2; });
+  shopsFromHouses(data);
   const built = buildTile(x0, z0, tile, data, isStadium, await sidewalks);
   const atlas = data.sn.length ? signAtlas(data.sn) : null;
-  tiles.set(key, { raw: built.raw, atlas });
+  tiles.set(key, { raw: built.raw, atlas, small });
   return {
     type: 'tile', key, image, surface, ground: groundGrid(x0, z0, tile), water: waterArrays(surface, SURF_N, x0, z0, tile), pieces: built.pieces, solids: built.solids, stadium: built.stadium,
     corners: built.corners, streetNames: built.streetNames, mapImage: mapImage(built.map, x0, z0, tile),
@@ -130,27 +177,37 @@ self.onmessage = async ({ data: msg }) => {
       base = msg.base;
       setGround(msg.ground);
       setPalette(msg.palette);
+      setHeroes(msg.heroY);
       bridges = bridgeList(msg.bridges || []);
       setDecks(bridges);
       {
         // [Mpls] The decks as they're drawn, for the page to wrap (the tiles' first fetches are still on their way)
-        const cells = bridgeMeshes(bridges);
+        const cells = packMeshes(bridgeMeshes(bridges));
         self.postMessage({ type: 'bridges', cells }, buffersOf(cells));
       }
-      sidewalks = fetch(new URL('../data/roads.json', base)).then((r) => r.json()).then(buildSidewalks)
+      // [Mpls] the street graph: the sidewalks, and which way the buildings face, with the shops on them (mpls-shops.js)
+      const roads = fetch(new URL('../data/roads.json', base)).then((r) => r.json()), shops = fetch(new URL('../data/shops.json', base)).then((r) => r.json()).catch(() => null);
+      loadSignFonts(new URL('../tex/', base).href);
+      sidewalks = roads.then(async (graph) => { setStreets(graph); setCityFronts(graph, await shops); return buildSidewalks(graph); })
         .catch(() => Object.assign(() => null, { walkOf: () => null }));
       stadiumXZ = cityXZ(44.97372, -93.25748);
       return;
     }
     if (msg.type === 'tile') {
       const out = await loadTile(msg);
+      for (const p of out.pieces) { packMeshes(p.city); packMeshes(p.base); }
+      packMeshes(out.water);
       self.postMessage(out, buffersOf(out));
       return;
     }
     if (msg.type === 'detail') {
+      await sidewalks;                             // (the streets' corners)
       const t = tiles.get(msg.key), T = t?.raw.get(msg.piece);
-      const out = { type: 'detail', key: msg.key, piece: msg.piece, detail: T ? buildDetail(T, t.atlas) : null };
+      const out = { type: 'detail', key: msg.key, piece: msg.piece, detail: T ? buildDetail(T, t.atlas, t.small ? 44 : 84, await sidewalks, t.small) : null };
       if (out.detail) fitLamps(out.detail, T, await sidewalks);   // [Mpls] none standing in a street
+      const sg = out.detail?.shopSigns;
+      if (sg) { await loadSignFonts(); sg.image = drawSigns(sg.atlas); delete sg.atlas; }
+      packMeshes(out.detail);
       self.postMessage(out, buffersOf(out));
       return;
     }

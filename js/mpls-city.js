@@ -6,31 +6,37 @@
 import * as THREE from 'three/webgpu';
 import {
   Fn, uniform, texture, uv, attribute, vertexColor, positionWorld, materialRoughness, float, vec2, vec3, mix,
-  smoothstep, step, max, min, floor, fract, dot, round, normalMap, fwidth,
+  smoothstep, step, max, min, floor, fract, dot, round, normalMap, fwidth, clamp as clampN, length, cameraPosition,
+  specularColor, specularColorBlended, specularF90, normalWorldGeometry, cameraViewMatrix, vec4,
 } from 'three/tsl';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   cityUniforms, evaluateApartmentInterior, createRoadSurfaceMaterial, createRoadPaintMaterial, createSidewalkMaterial,
   createCurbMaterial, createWaterMaterial, createPavedStreetMaterial,
 } from './tsl-materials.js';
-import { decodeGround, setGround, groundH, bridgeList, bridgeHeightAt, cityXZ, PIECE, ROAD_Y, WALK_Y, SOLID_CELL } from './mpls-geo.js';
+import { decodeGround, setGround, setHeroes, groundH, bridgeList, bridgeHeightAt, cityXZ, PIECE, ROAD_Y, WALK_Y, SOLID_CELL } from './mpls-geo.js';
+import { KERB, kerbLift } from './mpls-streets.js';
+import { snowed } from './mpls-snow.js';
 import { createTreeField } from './mpls-trees.js';
 import { createStadium } from './mpls-stadium.js';
 import { ground as sharedGround } from './ground.js';
+import { createDebris } from './mpls-debris.js';
 import { createParkedCars } from './mpls-parked.js';
+import { shopLayers, windowBlinds, glossMask, createShopMaterials } from './mpls-shopmat.js';
+import { createHouses } from './mpls-house-mat.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const SURF_N = 512;
 
 /**
  * Loads index.json and the ground, starts the worker and returns the city:
- * { bounds, index, groundH, deckAt, surfaceY, surfaceAt, nearColliders, update(camera), whenReady(x, z, r), tiles }.
+ * { bounds, index, groundH, deckAt, surfaceY, walkY, surfaceAt, nearColliders, update(camera), whenReady(x, z, r), tiles }.
  * opts: { scene, renderer, base (the city data folder), tex (the facade textures), lowPower }.
  */
 export async function createCity({ scene, renderer, base, tex, lowPower = false }) {
-  const LOAD_R = lowPower ? 1500 : 2400;        // tiles this close are loaded: their big buildings, ground and collision
+  const LOAD_R = lowPower ? 1300 : 2400;        // tiles this close are loaded: their big buildings, ground and collision
   const DROP_R = LOAD_R + 600;                   // and dropped again past this
-  const DETAIL_R = lowPower ? 650 : 1000;        // houses, streets, lamps and trees within this of the camera
+  const DETAIL_R = lowPower ? 480 : 1000;        // houses, streets, lamps and trees within this of the camera
   const MAX_ANISO = renderer.getMaxAnisotropy();
 
   // (the two together, not one after the other)
@@ -46,6 +52,7 @@ export async function createCity({ scene, renderer, base, tex, lowPower = false 
   }
   const ground = { x0, z0, step: index.gr.step, nx: index.gr.nx, nz: index.gr.nz, h: decodeGround(buf, index.gr) };
   setGround(ground);
+  setHeroes(index.heroY);
 
   const worker = new Worker(new URL('./mpls-worker.js', import.meta.url), { type: 'module' });
   // What it sends before the page is ready to take it (the bridges, built while the facades load) is kept for then
@@ -55,31 +62,37 @@ export async function createCity({ scene, renderer, base, tex, lowPower = false 
     type: 'init', base: new URL(base, location.href).href,
     ground: { ...ground, h: ground.h.slice() },
     palette: { walls: index.walls, houseWall: index.houseWall, houseRoof: index.houseRoof, boxWall: index.boxWall, roofs: index.roofs },
-    bridges: index.br,
+    bridges: index.br, heroY: index.heroY,
   });
 
   /* ------------------------------- Materials ------------------------------- */
   const placeholderArray = () => { const t = new THREE.DataArrayTexture(new Uint8Array([255, 255, 255, 255]), 1, 1, 1); t.needsUpdate = true; return t; };
   const facadeColorTex = texture(placeholderArray());
   const facadeNormalTex = texture(placeholderArray());
-  await loadFacades();
+  const houses = createHouses({ tex, lowPower, anisotropy: MAX_ANISO });    // [Mpls] the houses' own textures and material
+  const [, shops] = await Promise.all([loadFacades(), createShopMaterials({ tex, small: lowPower, aniso: MAX_ANISO }), houses.ready]);
   async function loadFacades() {
     const n = lowPower ? 256 : 512;
     const read = (file) => new Promise((res, rej) => {
       const img = new Image();
+      img.crossOrigin = 'anonymous'; // (a host may redirect its big files to another)
       img.onload = () => res(img);
       img.onerror = () => rej(new Error('texture ' + file));
       img.src = tex + file;
     });
-    const [c, nm] = await Promise.all([read(lowPower ? 'facade-s.jpg' : 'facade.jpg'), read(lowPower ? 'facade-n-s.jpg' : 'facade-n.jpg')]);
+    // [Mpls] and the commercial buildings' layers after them (tools/make_shop_textures.py)
+    const [c, nm, more] = await Promise.all([read(lowPower ? 'facade-s.jpg' : 'facade.jpg'), read(lowPower ? 'facade-n-s.jpg' : 'facade-n.jpg'), shopLayers(tex, n, lowPower)]);
     const layers = Math.round(c.naturalHeight / c.naturalWidth);
-    const toArray = (img, srgb) => {
+    const toArray = (img, srgb, extra) => {
       // The layers are stacked top to bottom, which is exactly a texture array's memory layout.
       const cv = document.createElement('canvas');
       cv.width = n; cv.height = n * layers;
       const g = cv.getContext('2d', { willReadFrequently: true });
       g.drawImage(img, 0, 0, n, n * layers);
-      const t = new THREE.DataArrayTexture(new Uint8Array(g.getImageData(0, 0, n, n * layers).data.buffer), n, n, layers);
+      const first = g.getImageData(0, 0, n, n * layers).data, all = new Uint8Array(first.length + extra.length);
+      all.set(first);
+      all.set(extra, first.length);
+      const t = new THREE.DataArrayTexture(all, n, n, all.length / (n * n * 4));
       t.wrapS = t.wrapT = THREE.RepeatWrapping;
       t.minFilter = THREE.LinearMipmapLinearFilter;
       t.generateMipmaps = true;
@@ -88,8 +101,8 @@ export async function createCity({ scene, renderer, base, tex, lowPower = false 
       t.needsUpdate = true;
       return t;
     };
-    facadeColorTex.value = toArray(c, true);
-    facadeNormalTex.value = toArray(nm, false);
+    facadeColorTex.value = toArray(c, true, more[0]);
+    facadeNormalTex.value = toArray(nm, false, more[1]);
   }
 
   // A standard material whose colour and normal come from the texture array (layer per vertex), with glass made
@@ -106,36 +119,39 @@ export async function createCity({ scene, renderer, base, tex, lowPower = false 
     const trim = smoothstep(0.2, 0.45, nrm.b), glass = smoothstep(0.7, 0.9, nrm.b);
     const windowed = glass.mul(min(step(layer, 5.5).add(step(19.5, layer)), 1));     // [Mpls] and the houses' new walls
     const shop = step(3.5, layer).mul(step(layer, 4.5));
-    const seed = dot(vertexColor().rgb, vec3(97.1, 53.7, 31.3)).add(layer.mul(7.3));
+    // (the colour back to its bytes: interpolated, it's a hair off from pixel to pixel, and the hashes of it were speckles)
+    const seed = dot(round(vertexColor().rgb.mul(255)), vec3(0.381, 0.211, 0.123)).add(layer.mul(7.3));
     const room = evaluateApartmentInterior(fUV.x.mul(2.6), fUV.y.mul(3.4), fract(fUV), floor(fUV), 2.6, 3.4, seed, 0.62,
       mix(0.42, 0.85, shop).mul(0.65), vec2(fwidth(fUV.x), fwidth(fUV.y)));
     const wallCol = t.rgb.mul(mix(vertexColor().rgb, vec3(1), trim)).mul(la.y);
-    mat.colorNode = mix(wallCol, room.xyz.mul(vec3(0.71, 0.78, 0.75)).mul(0.5), windowed.mul(0.75));
-    mat.roughnessNode = mix(materialRoughness, 0.06, glass);
-    mat.metalnessNode = mix(0.0, 0.35, glass);
+    const blind = windowBlinds(fUV, layer, seed, room.xyz), gloss = glossMask(nrm.b, layer);      // [Mpls] and blinds, each at its own height
+    mat.colorNode = mix(wallCol, mix(blind.room.mul(vec3(0.71, 0.78, 0.75)).mul(0.5), blind.tint.mul(0.42), blind.cover), windowed.mul(blind.depth));
+    mat.roughnessNode = mix(materialRoughness, 0.06, max(glass, gloss));
+    mat.metalnessNode = mix(0.0, blind.sheen, max(glass, gloss));
     const nxy = nrm.rg.mul(2).sub(1);
     const nz = max(float(1).sub(dot(nxy, nxy)), 0).sqrt();
     mat.normalNode = normalMap(vec3(nrm.rg, nz.mul(0.5).add(0.5)), vec2(1.4));
-    mat.emissiveNode = room.xyz.mul(room.w).mul(windowed).mul(cityUniforms.uInteriorGlow).mul(0.72);
+    mat.emissiveNode = mix(blind.room, blind.tint.mul(vec3(0.62, 0.5, 0.34)), blind.cover).mul(room.w).mul(windowed).mul(cityUniforms.uInteriorGlow).mul(0.72);
     return mat;
   }
-  const cityMat = makeCityMat();
+  const cityMat = snowed(makeCityMat(), 'solid');
   // Streets lie a couple of centimetres over the ground and the paint just over them: pulled towards the camera in
   // the depth test so they never flicker against what's beneath.
-  const trailMat = makeCityMat({ side: THREE.FrontSide, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 });
+  const trailMat = snowed(makeCityMat({ side: THREE.FrontSide, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }), 'walk');
   // Slop New York's asphalt (patches, cracks, oil, puddles after dark), sidewalk flags, curbs and worn paint.
   const lift = (mat, k) => Object.assign(mat, { polygonOffset: true, polygonOffsetFactor: -k, polygonOffsetUnits: -2 * k });
-  const roadMat = lift(createRoadSurfaceMaterial(), 2);
-  const walkMat = lift(createSidewalkMaterial(), 2);
-  const curbMat = lift(createCurbMaterial(), 2);
+  const roadMat = lift(snowed(createRoadSurfaceMaterial(), 'road'), 2);
+  const walkMat = lift(snowed(createSidewalkMaterial(), 'walk'), 2);
+  const curbMat = lift(snowed(createCurbMaterial(), 'walk'), 2);
   // [Mpls] the concrete and brick streets
-  const concreteMat = lift(createPavedStreetMaterial('concrete'), 2);
-  const brickMat = lift(createPavedStreetMaterial('brick'), 2);
+  const concreteMat = lift(snowed(createPavedStreetMaterial('concrete'), 'road'), 2);
+  const brickMat = lift(snowed(createPavedStreetMaterial('brick'), 'road'), 2);
   const paintMat = lift(createRoadPaintMaterial(), 4);
   paintMat.side = THREE.DoubleSide;
+  paintMat.normalNode = cameraViewMatrix.mul(vec4(attribute('normal', 'vec3'), 0)).xyz.normalize(); // (strips wound either way: up is up, or street lamps light them from below: black)
   const bridgeMat = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.85, side: THREE.DoubleSide });
   // The Mississippi and the lakes: Slop New York's water (waves, sky and reflections), laid over the deep-water cells
-  const waterMat = lift(createWaterMaterial(), 3);
+  const waterMat = lift(snowed(createWaterMaterial(), 'ice'), 3);
 
   // The ground: each tile's baked street map, lit like everything else. Lawns take real grass and parking lots real
   // asphalt from the facade array, keeping the map's own light and shade (occlusion, canopy shadow) but not its colour.
@@ -162,28 +178,51 @@ export async function createCity({ scene, renderer, base, tex, lowPower = false 
     t.needsUpdate = true;
     return t;
   };
+  // Grass is blades that shade one another, not a flat sheet: at grazing angles the usual mirror of the sky turns lawns
+  // teal, so it (and the rough ground round it) keeps only a little of it.
+  const matte = (mat) => {
+    mat.setupSpecular = () => { specularColor.assign(vec3(0.02)); specularColorBlended.assign(vec3(0.02)); specularF90.assign(0.22); };
+    return mat;
+  };
+  /** Minneapolis's summer turf at xz (world metres): bluegrass, drier in patches, clover, the blades up close. */
+  const turf = Fn(([xz]) => {
+    const near = smoothstep(90, 12, length(positionWorld.sub(cameraPosition)));
+    const yard = texture(grain, xz.mul(0.0043)).r, patch = texture(grain, xz.mul(0.031)).r, tuft = texture(grain, xz.mul(0.27)).r;
+    const g = facadeColorTex.sample(xz.div(2.8)).depth(19).rgb, blades = dot(g, vec3(0.3, 0.6, 0.1)).div(0.22);
+    const dry = smoothstep(0.84, 0.97, yard.mul(0.6).add(patch.mul(0.4)));
+    const c = mix(vec3(0.058, 0.098, 0.026), vec3(0.128, 0.140, 0.052), dry.mul(0.7));
+    return c.mul(tuft.mul(1.1).add(patch.mul(0.9)).sub(0.76)).mul(mix(float(1), blades, near.mul(0.65)));
+  });
+  const lawnMat = lift(matte(new THREE.MeshStandardNodeMaterial({ roughness: 0.95, metalness: 0 })), 1);
+  lawnMat.colorNode = turf(positionWorld.xz);
+  snowed(lawnMat, 'ground');
   const mapBounds = new THREE.Vector4(x0, x1, z0, z1);
   function groundMaterial(bounds, detail) {
     const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.96, metalness: 0, transparent: !!bounds });
     const mapNode = texture(solidTexture('#a9d17c'));
     mat.userData.mapNode = mapNode;
     const xz = positionWorld.xz;
+    matte(mat);
     mat.colorNode = Fn(() => {
       const c = mapNode.rgb.toVar();
-      const fine = texture(grain, xz.mul(0.35)).r, broad = texture(grain, xz.mul(0.021)).r;
-      c.mulAssign(fine.mul(0.12).add(broad.mul(0.1)).add(0.74));
-      c.assign(mix(vec3(dot(c, vec3(0.333))), c, 0.92));      // NYC's grade adds the colour back
-      if (detail) {
-        const lawn = smoothstep(0.03, 0.12, c.g.sub(max(c.r, c.b)));
-        const paved = float(1).sub(lawn).mul(smoothstep(0.08, 0.02, max(c.r, max(c.g, c.b)).sub(min(c.r, min(c.g, c.b)))));
-        const grass = facadeColorTex.sample(xz.div(2.8)).depth(19).rgb.mul(1.45);
-        const asph = facadeColorTex.sample(xz.div(4.0)).depth(16).rgb.mul(vec3(1.05, 1.1, 1.18));
-        const shade = dot(c, vec3(0.3, 0.6, 0.1)).div(0.55);
-        c.assign(mix(c, grass.mul(min(shade, 1.1)), lawn.mul(0.85)));
-        c.assign(mix(c, asph, paved.mul(0.7)));
-      }
-      return c.mul(0.85);
+      const hi = max(c.r, max(c.g, c.b)), lo = min(c.r, min(c.g, c.b));
+      // What the map means by its colours: lawn, pavement, or the rest (water, sand, plazas) as they are
+      const lawn = smoothstep(0.02, 0.10, c.g.sub(max(c.r, c.b)));
+      const paved = float(1).sub(lawn).mul(smoothstep(0.16, 0.05, hi.sub(lo)));
+      const shade = clampN(dot(c, vec3(0.3, 0.6, 0.1)).div(0.48), 0.45, 1.08);       // the map's canopy shadow
+      const grass = detail ? turf(xz).mul(shade) : vec3(0.075, 0.108, 0.036).mul(shade);
+      const broad = texture(grain, xz.mul(0.021)).r;
+      const asph = detail ? facadeColorTex.sample(xz.div(4.0)).depth(16).rgb.mul(0.8) : vec3(0.13, 0.13, 0.128);
+      c.mulAssign(mix(0.62, 0.36, smoothstep(0.55, 0.85, lo)));                   // (concrete isn't white)
+      c.assign(mix(c, asph.mul(broad.mul(0.5).add(0.55)), paved.mul(0.85)));
+      // The map's blue is only shown where the water isn't drawn (the shallows, the far tiles, the banks its blue runs
+      // up): dark water on the level, and wet earth and rock on a slope
+      const blue = smoothstep(0.10, 0.24, mapNode.b.sub(mapNode.r)).mul(smoothstep(0.02, 0.08, mapNode.b.sub(mapNode.g)));
+      const bank = vec3(0.105, 0.095, 0.072).mul(broad.mul(0.8).add(0.5));
+      const under = mix(vec3(0.020, 0.036, 0.034), bank, smoothstep(0.995, 0.965, normalWorldGeometry.y));
+      return mix(mix(c, grass, lawn), under, blue);
     })();
+    snowed(mat, 'ground');
     if (bounds) {
       // The sharp tiles fade out over the last stretch of the map, onto the wide map below.
       const B = uniform(new THREE.Vector4().copy(bounds));
@@ -319,8 +358,18 @@ export async function createCity({ scene, renderer, base, tex, lowPower = false 
     return h;
   }
 
+  /** surfaceY for whoever may be off the roadway: up on the kerb, the boulevard and the sidewalk, on the ground or a deck. */
+  function walkY(x, z, y = Infinity) {
+    const h = surfaceY(x, z, y);
+    const on = deckAt(x, z, y);
+    if (!on || on.h + 0.06 < h - 0.01) return h + kerbLift(x, z);
+    const walked = !on.br.hero && on.br.w0 >= 11 && ![13, 25, 29].includes(on.br.w0);
+    return walked && Math.abs(on.s) > on.br.w / 2 - 1.5 ? h + KERB : h;
+  }
+
   // The engine's modules stand their traffic and people on this (ground.js)
   sharedGround.at = surfaceY;
+  sharedGround.walk = walkY;
 
   /* ----------------------------- Street lamps -----------------------------
      The city's street lights by fixture ([Mpls] bake_tiles.py lp; elsewhere Slop New York's cobra heads): a dark metal
@@ -462,11 +511,17 @@ export async function createCity({ scene, renderer, base, tex, lowPower = false 
   function tileGroundGeo(A) {
     const w = Math.round(Math.sqrt(A.position.length / 3)), n = w - 1;
     if (!tileGrid || tileGrid.n !== n) {
-      const uvs = new Float32Array(w * w * 2), idx = new Uint32Array(n * n * 6);
+      const uvs = new Float32Array(w * w * 2), idx = new Uint32Array(n * n * 7.5);
       for (let j = 0; j <= n; j++) for (let i = 0; i <= n; i++) { uvs[(j * w + i) * 2] = i / n; uvs[(j * w + i) * 2 + 1] = j / n; }
       let k = 0;
       for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
         const a = j * w + i, b = a + 1, c = a + w, d = c + 1;
+        idx.set([a, c, b, b, c, d], k);
+        k += 6;
+      }
+      // (and after them, every other node's: the ground far off, 10 m a cell)
+      for (let j = 0; j < n; j += 2) for (let i = 0; i < n; i += 2) {
+        const a = j * w + i, b = a + 2, c = a + 2 * w, d = c + 2;
         idx.set([a, c, b, b, c, d], k);
         k += 6;
       }
@@ -477,6 +532,7 @@ export async function createCity({ scene, renderer, base, tex, lowPower = false 
     g.setAttribute('normal', new THREE.BufferAttribute(A.normal, 3));
     g.setAttribute('uv', tileGrid.uv);
     g.setIndex(tileGrid.index);
+    g.setDrawRange(0, n * n * 6);
     g.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, A.mid, 0), MAP.tile * 0.75 + A.span);
     return g;
   }
@@ -484,18 +540,36 @@ export async function createCity({ scene, renderer, base, tex, lowPower = false 
   const bufferGeo = (A) => {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(A.position, 3));
-    g.setAttribute('normal', new THREE.BufferAttribute(A.normal, 3));
+    g.setAttribute('normal', A.normal instanceof Int8Array ? new THREE.BufferAttribute(A.normal, 4, true) : new THREE.BufferAttribute(A.normal, 3));
+    if (A.index) g.setIndex(new THREE.BufferAttribute(A.index, 1)); // (packMeshes, mpls-geo.js)
     if (A.uv) g.setAttribute('uv', new THREE.BufferAttribute(A.uv, 2));
     if (A.la) g.setAttribute('la', new THREE.BufferAttribute(A.la, 2, true));
     if (A.color) g.setAttribute('color', A.color instanceof Uint8Array ? new THREE.BufferAttribute(A.color, 4, true) : new THREE.BufferAttribute(A.color, 3));
     if (A.paint) g.setAttribute('paint', new THREE.BufferAttribute(A.paint, 3));
+    if (A.room) g.setAttribute('room', new THREE.BufferAttribute(A.room, 4));
+    if (A.lit) g.setAttribute('lit', new THREE.BufferAttribute(A.lit, 1));
     if (A.side) g.setAttribute('side', new THREE.BufferAttribute(A.side, 2));
     g.computeBoundingSphere();
     return g;
   };
-  const meshOf = (A, mat, cast) => {
+  // On a phone, once the graphics chip has a mesh's data, the page's own copy of it goes: a phone's browser closes a page
+  // that holds too much.
+  const held = new Set();                      // geometries with arrays still to let go
+  function release() {
+    const has = (attr) => { const d = renderer.backend.has(attr) ? renderer.backend.get(attr) : null; return !!(d && (d.buffer || d.bufferGPU)); };
+    for (const g of held) {
+      let left = 0;
+      for (const attr of [...Object.values(g.attributes), g.index]) {
+        if (!attr || !attr.array.length) continue;
+        if (has(attr)) attr.array = new attr.array.constructor(0); else left++;
+      }
+      if (!left) held.delete(g);
+    }
+  }
+  const meshOf = (A, mat, cast, keep = false) => {
     if (!A) return null;
     const m = new THREE.Mesh(bufferGeo(A), mat);
+    if (lowPower && !keep) { held.add(m.geometry); m.geometry.addEventListener('dispose', (e) => held.delete(e.target)); }
     m.castShadow = cast && !lowPower;
     m.receiveShadow = true;
     m.matrixAutoUpdate = false;
@@ -506,6 +580,14 @@ export async function createCity({ scene, renderer, base, tex, lowPower = false 
   function tileDistance(i, j, x, z) {
     const tx = MAP.x0 + i * MAP.tile, tz = MAP.z0 + j * MAP.tile;
     return Math.hypot(Math.max(tx - x, 0, x - tx - MAP.tile), Math.max(tz - z, 0, z - tz - MAP.tile));
+  }
+  const GROUND_FINE = lowPower ? 350 : 700;      // the ground's full grid is drawn within this of the camera
+  function showGround(x, z) {
+    const all = tileGrid ? tileGrid.n * tileGrid.n * 6 : 0;
+    for (const t of tiles.values()) {
+      if (!t.ground) continue;
+      if (tileDistance(t.i, t.j, x, z) < GROUND_FINE) t.ground.geometry.setDrawRange(0, all); else t.ground.geometry.setDrawRange(all, all / 4);
+    }
   }
   function tileAt(x, z) {
     const i = Math.floor((x - MAP.x0) / MAP.tile), j = Math.floor((z - MAP.z0) / MAP.tile);
@@ -562,7 +644,9 @@ export async function createCity({ scene, renderer, base, tex, lowPower = false 
     for (const p of msg.pieces) {
       const m = meshOf(p.city, cityMat, true);
       if (m) t.objects.push(m);
-      if (p.detail) t.pieces.push({ key: p.key, cx: p.cx, cz: p.cz, tile: t, built: null, requested: false });
+      const far = meshOf(p.base, cityMat, true);       // [Mpls] the shops' street floor from afar, until its detail's in
+      if (far) t.objects.push(far);
+      if (p.detail) t.pieces.push({ key: p.key, cx: p.cx, cz: p.cz, tile: t, built: null, requested: false, far });
     }
     for (const ring of msg.stadium) {
       let sum = 0, lo = Infinity;
@@ -585,14 +669,19 @@ export async function createCity({ scene, renderer, base, tex, lowPower = false 
     if (D) {
       for (const [A, mat, cast] of [[D.city, cityMat, true], [D.road, roadMat, false], [D.concrete, concreteMat, false], [D.brick, brickMat, false],
         [D.walk, walkMat, false], [D.curb, curbMat, false],
-        [D.trail, trailMat, false], [D.paint, paintMat, false]]) {
+        [D.verge, lawnMat, false], [D.trail, trailMat, false], [D.paint, paintMat, false]]) {
         const m = meshOf(A, mat, cast);
         if (m) out.push(m);
       }
+      const loose = meshOf(D.loose, cityMat, true, true);
+      if (loose) out.push(loose);
+      if (D.houses) out.push(houses.mesh(D.houses));
       if (D.signs && t.signMat) {
-        const m = meshOf(D.signs, t.signMat, false);
+        const m = meshOf(D.signs, t.signMat, false, true);
         if (m) out.push(m);
       }
+      out.push(...shops.add(D, meshOf));
+      if (P.far) P.far.visible = false;
       if (D.lamps.length) out.push(...lampMeshes(P, D.lamps));
       const sites = [];
       for (let k = 0; k < D.trees.length; k += 5) sites.push({ x: D.trees[k], y: D.trees[k + 1], z: D.trees[k + 2], h: D.trees[k + 3], r: D.trees[k + 4] });
@@ -604,6 +693,8 @@ export async function createCity({ scene, renderer, base, tex, lowPower = false 
   function dropDetail(P) {
     trees.remove(P);
     lampSites.delete(P);
+    shops.drop(P.built || []);
+    if (P.far) P.far.visible = true;
     for (const m of P.built || []) {
       root.remove(m);
       if (m.isInstancedMesh) m.dispose();
@@ -718,13 +809,18 @@ export async function createCity({ scene, renderer, base, tex, lowPower = false 
       stream(focus.x, focus.z);
       streamDetail(camera.position.x, camera.position.z);
       showBridges(camera.position.x, camera.position.z);
+      showGround(camera.position.x, camera.position.z);
+      if (held.size) release();
+      houses.update(camera.position);
     }
     drain(focus.x, focus.z, !tileAt(focus.x, focus.z));
     stepLampLights(camera);
     trees.update(camera.position);
+    debris.update(dt, (x, z) => walkY(x, z));
   }
   /** Resolves once the tiles within r of (x, z) and the detail within detailR of it are built (the loading screen). */
   async function whenReady(x, z, r = 700, detailR = 450, onProgress = () => {}) {
+    houses.update({ x, y: groundH(x, z) + 2, z });
     for (;;) {
       stream(x, z);
       streamDetail(x, z);
@@ -771,9 +867,19 @@ export async function createCity({ scene, renderer, base, tex, lowPower = false 
       minX: cx - ex, maxX: cx + ex, minZ: cz - ez, maxZ: cz + ez, minY: -1e4, maxY: S.h[i],
       obb: { cx, cz, hx, hz, cs: ux, sn: -uz }, _order: (t.i * 64 + t.j) * 4194304 + i,
       post: L <= 0.01,                      // a tree trunk or a post, not a wall (controllers.js: the car stops against it)
+      breakable: L <= 0.01 && S.h[i] - groundH(cx, cz) < 4.2, // signs, bins, hydrants, mailboxes, saplings: a car knocks them down (onBreak)
     };
     t.colliders.set(i, c);
     return c;
+  }
+  const debris = createDebris(scene);
+  /** A car going (vx, vz) went through this breakable collider: what stood there flies off. */
+  function knockDown(c, vx, vz) {
+    const { cx, cz } = c.obb, y = groundH(cx, cz);
+    for (const t of ready) for (const P of t.pieces) {
+      if (P.built && Math.abs(P.cx - cx) < PIECE / 2 + 2 && Math.abs(P.cz - cz) < PIECE / 2 + 2) debris.knock(P.built, cx, cz, y, c.maxY, vx, vz);
+    }
+    trees.fell(cx, cz, vx, vz);
   }
   const nearList = [];
   let stamp = 0;
@@ -826,7 +932,7 @@ export async function createCity({ scene, renderer, base, tex, lowPower = false 
 
   return {
     MAP, index, nearBuildings, bounds: { x0, x1, z0, z1 }, bridges, tiles, ready, worker,
-    groundH, deckAt, surfaceY, surfaceAt, nearColliders, tileAt, update, whenReady,
+    groundH, deckAt, surfaceY, walkY, surfaceAt, nearColliders, knockDown, tileAt, update, whenReady,
     /** Start on the tiles round (x, z) now, ahead of whenReady: the worker gets on with them while the page is busy. */
     prefetch(x, z) { stream(x, z, 6); },
     setLampLightCount(n) { lampLightCount = clamp(n, 0, LAMP_LIGHTS); },

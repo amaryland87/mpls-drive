@@ -14,7 +14,7 @@ const EDGE_IN = 150; // the player is kept this far inside the map's edge
 // there is no harbour.
 const ISLAND_BOUNDS = {
   minX: MAP.x0 + EDGE_IN, maxX: MAP.x1 - EDGE_IN, minZ: MAP.z0 + EDGE_IN, maxZ: MAP.z1 - EDGE_IN,
-  sidewalkHeight: 0.02, waterLevel: -40
+  sidewalkHeight: 0.13, waterLevel: -40
 };
 // The whole map is open to the sky (tsl-materials.js darkens the sky light in Manhattan's street canyons outside
 // Central Park), and it has no shoreline to keep to: the edge of the map is the limit.
@@ -72,6 +72,15 @@ const PLACES = [
   ['Lake Harriet Bandshell', 'Lake Harriet', 44.92815, -93.30774, 'Linden Hills', 150],
   ['Lyndale Park Rose Garden', 'Rose Garden', 44.92712, -93.29632, 'Linden Hills', 130],
   ['Minnehaha Falls', 'Minnehaha Falls', 44.91530, -93.21110, 'Minnehaha', 160],
+  ['First Avenue', 'First Avenue', 44.97851, -93.27635, 'Downtown', 50],
+  ['City Hall', 'City Hall', 44.97753, -93.26614, 'Downtown'],
+  ['Weisman Art Museum', 'Weisman', 44.97280, -93.23720, 'University'],
+  ['American Swedish Institute', 'Swedish Institute', 44.95511, -93.26643, 'Phillips'],
+  ["Witch's Hat Tower", "Witch's Hat", 44.96807, -93.21284, 'Prospect Park'],
+  ["Matt's Bar", "Matt's Bar", 44.93954, -93.24764, 'Powderhorn', 60],
+  ['Milwaukee Avenue', 'Milwaukee Ave', 44.96100, -93.24190, 'Seward'],
+  ['Boom Island Park', 'Boom Island', 44.99240, -93.26654, 'Sheridan', 130],
+  ['Theodore Wirth Park', 'Wirth Park', 44.99157, -93.31870, 'Theodore Wirth Park', 200],
 ];
 const NYC_LANDMARKS = PLACES.map(([name, short, lat, lon, district, r = 100]) => {
   const [x, z] = cityXZ(lat, lon);

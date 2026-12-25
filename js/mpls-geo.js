@@ -6,6 +6,11 @@
 // Units are metres: x east, z south, y up, centred on 44.966 N, 93.259 W. Heights come from the LiDAR ground grid
 // (setGround), so everything stands on the hills and the streets follow them.
 import { ShapeUtils, Vector2 } from './mpls-shapeutils.js';
+import { survey, clearFronts, mass, dress, skywaysIn, skyway, setBuildingPalette } from './mpls-buildings.js';
+import { nearSet } from './mpls-shops.js';
+import { furniture } from './mpls-furniture.js';
+import { buildHouses } from './mpls-houses.js';
+import { KERB as KERB_H, corners, isFreeway, legAt, roadOf } from './mpls-streets.js';
 
 export const LAT0 = 44.966, LON0 = -93.259;
 export function cityXZ(lat, lon) {
@@ -26,8 +31,8 @@ export function color(hex) {
 const scaled = (c, k) => [c[0] * k, c[1] * k, c[2] * k];
 
 /* ------------------------------ Lie of the land ------------------------------
-   The ground's real height from the 2022 LiDAR survey (city/ground.bin): a node every GR.step metres from the map's
-   corner. Between nodes the height follows the same two triangles a cell of the ground mesh is cut into, so
+   The ground's real height from the LiDAR survey, with the streets graded into it (city/ground.bin,
+   tools/grade_ground.py): a node every GR.step metres from the map's corner. Between nodes the height follows the same two triangles a cell of the ground mesh is cut into, so
    everything set on groundH() sits exactly on the ground you see.                                                */
 const GR = { x0: 0, z0: 0, step: 10, nx: 2, nz: 2, h: new Float32Array(4) };
 export function setGround(g) { Object.assign(GR, g); }
@@ -37,12 +42,12 @@ export function groundH(x, z) {
   return u + v <= 1 ? H[k] + (H[k + 1] - H[k]) * u + (H[k + GR.nx] - H[k]) * v
     : H[k + GR.nx + 1] + (H[k + GR.nx] - H[k + GR.nx + 1]) * (1 - u) + (H[k + 1] - H[k + GR.nx + 1]) * (1 - v);
 }
-/** city/ground.bin: rows of int16 centimetre steps from the node before. */
+/** city/ground.bin: rows of int16 steps (gr.q metres each) from the node before. */
 export function decodeGround(buf, gr) {
-  const d = new Int16Array(buf), h = new Float32Array(gr.nx * gr.nz);
+  const d = new Int16Array(buf), h = new Float32Array(gr.nx * gr.nz), q = gr.q || 0.01;
   for (let j = 0; j < gr.nz; j++) {
     let acc = 0;
-    for (let i = 0; i < gr.nx; i++) { acc += d[j * gr.nx + i]; h[j * gr.nx + i] = acc / 100; }
+    for (let i = 0; i < gr.nx; i++) { acc += d[j * gr.nx + i]; h[j * gr.nx + i] = acc * q; }
   }
   return h;
 }
@@ -69,18 +74,16 @@ const LAYER_M = [[2.4, 3.6], [2.4, 3.6], [3, 3.6], [1.5, 3.6], [4.8, 4.5], [2.4,
   [2.4, 2.9], [2.4, 3.6], [2.4, 3.6], [3, 3.6], [2, 2], [4, 4], [2.4, 1.8], [1, 1], [4, 4], [1.5, 1.5], [1, 1], [2.8, 2.8],
   [2.4, 2.9], [2.4, 2.9], [2.4, 2.9], [2.4, 2.9], [2.4, 2.9], [2.4, 2.9], [2.4, 2.9], [2.4, 2.9]];
 const PLAIN = [9, 10, 11, 3, 9, 6, 6, 6, 6, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 21, 21, 21, 9, 9, 26, 26, 26];
-// [Mpls] A house's walls (bake_tiles.py: flags >> 2): window, door and plain layers for clapboard, stucco, brick, shakes
-const HOUSE_LAYERS = [[LAYER.sidingWin, LAYER.sidingDoor], [LAYER.stuccoWin, LAYER.stuccoDoor], [LAYER.brickHouseWin, LAYER.brickHouseDoor],
-  [LAYER.shakesWin, LAYER.shakesDoor]];
 
 const ROOF_GREY = ['#a8a59e', '#b9b5ad', '#9d9a94', '#c4c0b6', '#8f8d88'].map(color);
 const PAL = { walls: [], houseWall: [], houseRoof: [], boxWall: [], roofs: [] };     // filled from index.json
 export function setPalette(index) {
   for (const k of Object.keys(PAL)) PAL[k] = (index[k] || []).map(color);
+  setBuildingPalette(index);
 }
 // [Mpls] Roof colours come from the aerial photo (bake_tiles.py), which sees a roof's colour; shingles and gravel are
 // darker than that on average in the texture array, so these bring them back up to it.
-const SHINGLE_LIFT = 1.35, GRAVEL_LIFT = 1.5;
+const GRAVEL_LIFT = 1.5;
 const lifted = (c, k) => [Math.min(1, c[0] * k), Math.min(1, c[1] * k), Math.min(1, c[2] * k)];
 const WHITE = color('#f2f1ec'), CONCRETE = color('#c9c5bc'), BRICK = color('#ffffff');
 
@@ -193,12 +196,6 @@ function boxGeo(G, cx, y0, cz, sx, sy, sz, ang, side, top, col, topCol = col) {
   for (let i = 0; i < 4; i++) wall(G, c[i], c[(i + 1) % 4], y0, y0 + sy, side, col);
   flatRoof(G, [c], y0 + sy, top, topCol);
 }
-function shrink(ring, k) {
-  let cx = 0, cz = 0;
-  for (const [x, z] of ring) { cx += x; cz += z; }
-  cx /= ring.length; cz /= ring.length;
-  return ring.map(([x, z]) => [cx + (x - cx) * k, cz + (z - cz) * k]);
-}
 function pointInRing(x, z, r) {
   let hit = false;
   for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
@@ -223,74 +220,20 @@ function buildingRings(b) {
   return { rings, cx, cz, rad: rad / rings[0].length };
 }
 
-/** One big building: facade walls (storefront below if it has one), a gravel roof, and a parapet with rooftop plant. */
-function building(G, S, b) {
-  const [fac, tint, H10, H010, flags] = b;
-  const H = H10 / 10, H0 = H010 / 10;
+/** One big building's collision: its footprint's walls, and a box for the sound. (What's drawn of it: mpls-buildings.js) */
+function buildingSolid(S, b) {
+  const H = b[2] / 10, H0 = b[3] / 10;
   const { rings, cx, cz, rad } = buildingRings(b);
-  // Neighbours and stacked 3D parts often share a wall line. Pull each one in a few
-  // centimetres, taller ones more, so no two walls ever sit in the same plane and flicker.
   const k = 1 - (0.04 + H * 0.0015) / Math.max(4, rad);
   for (const ring of rings) for (const p of ring) { p[0] = cx + (p[0] - cx) * k; p[1] = cz + (p[1] - cz) * k; }
-  if (S) {
-    // Anything starting above head height (skyways, canopies) can be driven under.
-    const base = seat(rings[0]).y;
-    if (H0 < 3) for (const ring of rings) for (let i = 0; i < ring.length; i++) {
-      const a = ring[i], c2 = ring[(i + 1) % ring.length];
-      S.add(a[0], a[1], c2[0], c2[1], 0, base + H);
-    }
-    const xs = rings[0].map((p) => p[0]), zs = rings[0].map((p) => p[1]);
-    S.block(Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs), base + H0 - 1, base + H);
-    return;
-  }
-  G.seat(rings[0]);
-  const col = PAL.walls[tint];
-  const R = rand(cx * 31 + cz * 17);
-  const seen = (flags >> 2) - 1;                       // [Mpls] the roof's colour in the aerial photo
-  const roofCol = seen >= 0 && PAL.roofs[seen] ? lifted(PAL.roofs[seen], GRAVEL_LIFT) : ROOF_GREY[Math.floor(R() * ROOF_GREY.length)];
-  const tall = H >= 50 && H0 === 0 && rings.length === 1;
-  const body = tall ? H * 0.86 : H;
-  for (const ring of rings) for (let i = 0; i < ring.length; i++) {
+  // Anything starting above head height (skyways, canopies) can be driven under.
+  const base = seat(rings[0]).y;
+  if (H0 < 3) for (const ring of rings) for (let i = 0; i < ring.length; i++) {
     const a = ring[i], c2 = ring[(i + 1) % ring.length];
-    if (flags & 1) {
-      wall(G, a, c2, H0, Math.min(body, 4.5), LAYER.storefront, col);
-      if (body > 4.6) wall(G, a, c2, 4.5, body, fac, col);
-    } else {
-      wall(G, a, c2, H0, body, fac, col);
-    }
+    for (const [t0, t1] of outOfStreets(a, c2, H)) S.add(a[0] + (c2[0] - a[0]) * t0, a[1] + (c2[1] - a[1]) * t0, a[0] + (c2[0] - a[0]) * t1, a[1] + (c2[1] - a[1]) * t1, 0, base + H);
   }
-  if (tall) {
-    // Towers step back near the top, then a darker crown.
-    const mid = shrink(rings[0], 0.8), crown = shrink(rings[0], 0.55);
-    flatRoof(G, rings, body, LAYER.gravel, roofCol);
-    for (let i = 0; i < mid.length; i++) wall(G, mid[i], mid[(i + 1) % mid.length], body, H * 0.96, fac, col);
-    flatRoof(G, [mid], H * 0.96, LAYER.gravel, roofCol);
-    const dark = scaled(col, 0.7);
-    for (let i = 0; i < crown.length; i++) wall(G, crown[i], crown[(i + 1) % crown.length], H * 0.96, H, PLAIN[fac], dark);
-    flatRoof(G, [crown], H, LAYER.metal, dark);
-    return;
-  }
-  flatRoof(G, rings, H, LAYER.gravel, roofCol);
-  if (flags & 2) {
-    // A parapet round the edge, and some rooftop units on bigger roofs.
-    const inner = shrink(rings[0], Math.max(0.5, 1 - 0.35 / Math.max(4, rad)));
-    for (let i = 0; i < rings[0].length; i++) {
-      const a = rings[0][i], c2 = rings[0][(i + 1) % rings[0].length];
-      wall(G, a, c2, H, H + 0.9, PLAIN[fac], col);
-      wall(G, inner[(i + 1) % inner.length], inner[i], H, H + 0.9, PLAIN[fac], col);
-      G.quad([a[0], H + 0.9, a[1]], [c2[0], H + 0.9, c2[1]], [inner[(i + 1) % inner.length][0], H + 0.9, inner[(i + 1) % inner.length][1]],
-        [inner[i][0], H + 0.9, inner[i][1]], [0, 0], [1, 0], [1, 0.1], [0, 0.1], LAYER.concPlain, CONCRETE);
-    }
-    const xs = rings[0].map(p => p[0]), zs = rings[0].map(p => p[1]);
-    const area = (Math.max(...xs) - Math.min(...xs)) * (Math.max(...zs) - Math.min(...zs));
-    const units = Math.min(6, Math.floor(area / 600));
-    for (let n = 0, tries = 0; n < units && tries < 30; tries++) {
-      const x = Math.min(...xs) + R() * (Math.max(...xs) - Math.min(...xs)), z = Math.min(...zs) + R() * (Math.max(...zs) - Math.min(...zs));
-      if (!pointInRing(x, z, inner)) continue;
-      boxGeo(G, x, H, z, 2 + R() * 3, 1.2 + R() * 1.4, 1.6 + R() * 2.5, R() * 3, LAYER.metal, LAYER.metal, WHITE);
-      n++;
-    }
-  }
+  const xs = rings[0].map((p) => p[0]), zs = rings[0].map((p) => p[1]);
+  S.block(Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs), base + H0 - 1, base + H);
 }
 
 /** Local frame of a box: world point for local (u along its length, y, w across it). */
@@ -301,117 +244,6 @@ function localFrame(x, z, ang) {
 // The two corners of each side (0 +x, 1 -x, 2 +z, 3 -z) of a box W long and D deep, in local (u, w).
 const SIDES = (W, D) => [[[W / 2, -D / 2], [W / 2, D / 2]], [[-W / 2, D / 2], [-W / 2, -D / 2]],
   [[W / 2, D / 2], [-W / 2, D / 2]], [[-W / 2, -D / 2], [W / 2, -D / 2]]];
-
-/**
- * A pitched or flat roof over a W by D box from height eave to ridge, with a little overhang.
- * kind 1: ridge along the length, 2: ridge across, 3: hipped, 0: flat. End gables take the wall colour.
- */
-function roofGeo(G, P, W, D, eave, ridge, kind, roofCol, wallCol, wallLayer) {
-  const o = 0.35;
-  if (kind === 0 || ridge - eave < 0.3) {
-    const c = [[-W / 2 - 0.15, -D / 2 - 0.15], [W / 2 + 0.15, -D / 2 - 0.15], [W / 2 + 0.15, D / 2 + 0.15], [-W / 2 - 0.15, D / 2 + 0.15]];
-    G.quad(...c.map(([u, w]) => P(u, eave, w)), ...c.map(([u, w]) => [u / 4, w / 4]), LAYER.gravel, ROOF_GREY[0]);
-    return;
-  }
-  // Work in a frame where the ridge runs along u: L long, S the span across it.
-  const across = kind === 2;
-  const L = across ? D : W, S = across ? W : D;
-  const Q = across ? (u, y, w) => P(w, y, -u) : P;
-  const rise = ridge - eave, half = S / 2;
-  const ye = eave - o * rise / half;                         // the eave, dropped by the overhang
-  const slopeLen = Math.hypot(half + o, rise + o * rise / half);
-  const r = kind === 3 ? Math.max(0, (L - S) / 2) : L / 2 + o; // half-length of the ridge
-  const Lo = L / 2 + o;
-  for (const s of [-1, 1]) {
-    // The long slopes: eave edge to ridge.
-    G.quad(Q(-Lo, ye, s * (half + o)), Q(Lo, ye, s * (half + o)), Q(r, ridge, 0), Q(-r, ridge, 0),
-      [-Lo / 2, 0], [Lo / 2, 0], [r / 2, slopeLen / 2], [-r / 2, slopeLen / 2], LAYER.shingles, roofCol);
-    if (kind === 3) {
-      // Hip ends.
-      G.tri(Q(s * Lo, ye, -(half + o)), Q(s * Lo, ye, half + o), Q(s * r, ridge, 0),
-        [-(half + o) / 2, 0], [(half + o) / 2, 0], [0, slopeLen / 2], LAYER.shingles, roofCol);
-    } else {
-      // Gable ends, in the wall's siding.
-      const [, fh] = LAYER_M[wallLayer];
-      G.tri(Q(s * L / 2, eave, -half), Q(s * L / 2, eave, half), Q(s * L / 2, ridge, 0),
-        [0, 0], [S / 2.4, 0], [S / 4.8, rise / fh], PLAIN[wallLayer], wallCol);
-    }
-  }
-}
-
-/**
- * A house: walls with windows (clapboard, stucco, brick or cedar shakes, as the assessor has them), a front door toward
- * the street, its roof (in the aerial photo's colour), maybe a porch and a chimney.
- */
-function houseGeo(G, h) {
-  const [x10, z10, a100, w10, d10, e10, r10, kind, front, wc, rc, flags] = h;
-  const x = x10 / 10, z = z10 / 10, ang = a100 / 100, W = w10 / 10, D = d10 / 10, eave = e10 / 10, ridge = r10 / 10;
-  const P = localFrame(x, z, ang);
-  const [winLayer, doorLayer] = HOUSE_LAYERS[(flags >> 2) & 3];
-  const wallCol = PAL.houseWall[wc], roofCol = lifted(PAL.houseRoof[rc], PAL.roofs.length ? SHINGLE_LIFT : 1);
-  const sides = SIDES(W, D);
-  G.seat(sides.map(([a]) => { const q = P(a[0], 0, a[1]); return [q[0], q[2]]; }));
-  sides.forEach(([a, b], side) => {
-    const A = P(a[0], 0, a[1]), B = P(b[0], 0, b[1]);
-    const pa = [A[0], A[2]], pb = [B[0], B[2]];
-    if (side !== front) { wall(G, pa, pb, 0, eave, winLayer, wallCol); return; }
-    // The front: a door in the middle bay of the ground floor, windows either side.
-    const len = Math.hypot(pb[0] - pa[0], pb[1] - pa[1]);
-    const bays = Math.max(1, Math.round(len / 2.4)), mid = Math.floor(bays / 2), gf = Math.min(eave, 2.9);
-    for (let i = 0; i < bays; i++) {
-      const t0 = i / bays, t1 = (i + 1) / bays;
-      const p0 = [pa[0] + (pb[0] - pa[0]) * t0, pa[1] + (pb[1] - pa[1]) * t0], p1 = [pa[0] + (pb[0] - pa[0]) * t1, pa[1] + (pb[1] - pa[1]) * t1];
-      wall(G, p0, p1, 0, gf, i === mid ? doorLayer : winLayer, wallCol);
-    }
-    if (eave > gf + 0.05) wall(G, pa, pb, gf, eave, winLayer, wallCol);
-  });
-  roofGeo(G, P, W, D, eave, ridge, kind, roofCol, wallCol, winLayer);
-  const R = rand(x10 * 7 + z10 * 13);
-  if ((flags & 1) && kind) {
-    // A brick chimney poking through one slope.
-    const across = kind === 2, half = (across ? W : D) / 2;
-    const off = half * 0.45, at = (across ? D : W) * (R() * 0.5 - 0.25);
-    const base = ridge - (ridge - eave) * off / half - 0.3;
-    const [cxw, , czw] = across ? P(-off, 0, at) : P(at, 0, -off);
-    boxGeo(G, cxw, base, czw, 0.75, ridge + 0.9 - base, 0.75, ang, LAYER.brickRedPlain, LAYER.concPlain, BRICK, CONCRETE);
-  }
-  if ((flags & 2) && front >= 0) {
-    // A front porch: a deck, two posts and a shallow roof.
-    const [a, b] = sides[front];
-    const len = Math.hypot(b[0] - a[0], b[1] - a[1]), pw = Math.min(len * 0.7, 6), pd = 2.2;
-    const nu = front === 0 ? 1 : front === 1 ? -1 : 0, nw = front === 2 ? 1 : front === 3 ? -1 : 0;
-    const mu = (a[0] + b[0]) / 2 + nu * pd / 2, mw = (a[1] + b[1]) / 2 + nw * pd / 2;
-    const [px, , pz] = P(mu, 0, mw);
-    const pang = ang + (nu ? Math.PI / 2 : 0);
-    boxGeo(G, px, 0, pz, pw, 0.45, pd, pang, LAYER.concPlain, LAYER.concPlain, CONCRETE);
-    for (const s of [-1, 1]) {
-      const [qx, , qz] = P(mu + (nw ? s * (pw / 2 - 0.2) : nu * (pd / 2 - 0.2)), 0, mw + (nu ? s * (pw / 2 - 0.2) : nw * (pd / 2 - 0.2)));
-      boxGeo(G, qx, 0.45, qz, 0.16, 2.35, 0.16, ang, LAYER.metal, LAYER.metal, WHITE);
-    }
-    boxGeo(G, px, 2.8, pz, pw + 0.3, 0.18, pd + 0.2, pang, LAYER.siding, LAYER.shingles, wallCol, roofCol);
-  }
-}
-
-/** A detached garage: plain siding, a low gable roof, and its doors on the side that faces the alley. */
-function garageGeo(G, g) {
-  const [x10, z10, a100, w10, d10, h10, wc, door] = g;
-  const x = x10 / 10, z = z10 / 10, ang = a100 / 100, W = w10 / 10, D = d10 / 10, H = h10 / 10;
-  const P = localFrame(x, z, ang);
-  // [Mpls] the wall tint in the low byte, 1 + the roof's colour in the aerial photo above it (bake_tiles.py)
-  const col = PAL.boxWall[wc & 255], seen = (wc >> 8) - 1, eave = Math.max(2.3, H - 0.9);
-  G.seat(SIDES(W, D).map(([a]) => { const q = P(a[0], 0, a[1]); return [q[0], q[2]]; }));
-  SIDES(W, D).forEach(([a, b], side) => {
-    const A = P(a[0], 0, a[1]), B = P(b[0], 0, b[1]);
-    if (side === door) {
-      wall(G, [A[0], A[2]], [B[0], B[2]], 0, Math.min(eave, 2.6), LAYER.garageDoor, col);
-      if (eave > 2.65) wall(G, [A[0], A[2]], [B[0], B[2]], 2.6, eave, LAYER.siding, col);
-    } else {
-      wall(G, [A[0], A[2]], [B[0], B[2]], 0, eave, LAYER.siding, col);
-    }
-  });
-  const roofCol = seen >= 0 && PAL.houseRoof[seen] ? lifted(PAL.houseRoof[seen], SHINGLE_LIFT) : PAL.houseRoof[((wc & 255) + 3) % PAL.houseRoof.length];
-  roofGeo(G, P, W, D, eave, Math.max(eave + 0.5, H), 1, roofCol, col, LAYER.siding);
-}
 
 const FENCE_COLS = ['#b08f6a', '#9c9a94', '#eeeeea', '#8a6e52'].map(color);
 const HEDGE = color('#3d6a34'), STONE = color('#cfc6b5');
@@ -462,7 +294,7 @@ function fenceGeo(G, f, seed) {
   for (let i = 0; i < pts.length - 1; i++) {
     const a = pts[i], b = pts[i + 1];
     // (one that would come up through a deck, or stand on it, is left out)
-    if ([a, b, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]].some((q) => onDeckRoadway(q[0], q[1], ht + 0.6))) continue;
+    if ([a, b, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]].some((q) => onDeckRoadway(q[0], q[1], ht + 0.4 + Math.abs(groundH(a[0], a[1]) - groundH(b[0], b[1]))))) continue;
     G.seat([a, b]);
     if (kind === 0 || kind === 3) { wall(G, a, b, 0, ht, LAYER.fence, col); continue; }
     const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
@@ -481,8 +313,9 @@ const ASPHALT = { local: color('#8d9194'), major: color('#7d8286'), freeway: col
 const CURB = color('#d9d6cf'), WALK = color('#eceae4');
 const PAINT_WHITE = color('#f4f4f0'), PAINT_YELLOW = color('#f0c23a');
 // (Draped over the ground, whose triangles they don't share, so they ride a few centimetres up.)
-export const ROAD_Y = 0.07, WALK_Y = 0.09, PAINT_Y = 0.095;
-const TRAIL = color('#dcd3c0'), BIKE_PATH = color('#9fa3a5');
+// The kerb stands KERB_H over the roadway, and the boulevard and the sidewalk are level with its top.
+export const ROAD_Y = 0.07, WALK_Y = ROAD_Y + KERB_H, PAINT_Y = 0.095, TRAIL_Y = 0.09;
+const ALLEY = color('#cfcac0'), TRAIL = color('#dcd3c0'), BIKE_PATH = color('#9fa3a5');
 // [Mpls] Bus-only lanes are painted red in Minneapolis; protected bike lanes are kept from the traffic by white posts
 const PAINT_RED = color('#a8302c'), POST_WHITE = color('#f2f2ee');
 
@@ -543,13 +376,13 @@ function densify(pts, step) {
  */
 function band(G, pts, d0, d1, y, layer, col, uv) {
   if (pts.length < 2) return;
-  if (G.drape) pts = densify(pts, 3);
+  if (G.drape) pts = densify(pts, 4);
   const n = miters(pts), cum = arcLengths(pts);
   const [lw, lh] = LAYER_M[layer];
   const P = (i, d) => [pts[i][0] + n[i][0] * d, y, pts[i][1] + n[i][1] * d];
   const U = (i, d, p) => uv === 'world' ? [p[0] / lw, p[2] / lh] : [cum[i] / lw, (d - d0) / lh];
-  // Laid on the ground, a wide band goes down in strips no wider than 2.5 m, so it bends across a slope too.
-  const strips = G.drape ? Math.max(1, Math.ceil(Math.abs(d1 - d0) / 2.5)) : 1;
+  // Laid on the ground, a wide band goes down in strips no wider than 4.5 m, so it bends across a slope too.
+  const strips = G.drape ? Math.max(1, Math.ceil(Math.abs(d1 - d0) / 4.5)) : 1;
   for (let k = 0; k < strips; k++) {
     const e0 = d0 + (d1 - d0) * k / strips, e1 = d0 + (d1 - d0) * (k + 1) / strips;
     for (let i = 0; i < pts.length - 1; i++) {
@@ -613,8 +446,10 @@ function streetGeo(S, r) {
   const pts = roadPoints(r);
   const kind = ROAD_KINDS[cls], w = w10 / 10, hw = w / 2;
   if (kind === 'path') {
+    // An alley (the only 4.2 m ones): poured concrete, its joints square to it
+    if (w10 === 42) { band(S.concrete, pts, -hw, hw, TRAIL_Y, LAYER.metal, ALLEY, 'along'); return; }
     // A trail: crushed stone for walking, asphalt for the bike paths.
-    band(S.trail, pts, -hw, hw, WALK_Y, w > 3 ? LAYER.asphalt : LAYER.sidewalk, w > 3 ? BIKE_PATH : TRAIL, 'world');
+    band(S.trail, pts, -hw, hw, TRAIL_Y, w > 3 ? LAYER.asphalt : LAYER.sidewalk, w > 3 ? BIKE_PATH : TRAIL, 'world');
     return;
   }
   const freeway = /^(motorway|trunk)/.test(kind), major = /^(primary|secondary|tertiary)$/.test(kind);
@@ -623,17 +458,17 @@ function streetGeo(S, r) {
   if (surface === 1 || surface === 2) band(surface === 1 ? S.concrete : S.brick, pts, -hw, hw, ROAD_Y, LAYER.metal, WHITE, 'along');
   else band(S.road, pts, -hw, hw, ROAD_Y, LAYER.asphalt, freeway ? ASPHALT.freeway : major ? ASPHALT.major : ASPHALT.local, 'world');
   const cum = arcLengths(pts), L = cum[cum.length - 1];
-  const s0 = t010 / 10, s1 = L - t110 / 10;
+  // Where each side's kerb starts and stops, past the corners' turns (mpls-streets.js), and the markings clear of both
+  const la = legAt(...pts[0], ...pts[1]), lb = legAt(...pts[n - 1], ...pts[n - 2]);
+  const starts = la ? la.cut : [t010 / 10, t010 / 10], stops = lb ? [lb.cut[1], lb.cut[0]] : [t110 / 10, t110 / 10];
+  if (!freeway) for (const side of [0, 1]) {
+    const a = Math.min(starts[side], L), b = L - stops[side];
+    if (b - a < 0.3) continue;
+    sideGeo(S, subPath(pts, cum, a, b), side ? 1 : -1, hw, kind === 'primary' || kind === 'secondary', la?.id ?? -1);
+  }
+  const s0 = Math.max(t010 / 10, ...starts), s1 = L - Math.max(t110 / 10, ...stops);
   if (s1 - s0 < 2) return;
   const inner = subPath(pts, cum, s0, s1);
-  if (!freeway) {
-    for (const s of [-1, 1]) {
-      band(S.curb, inner, s * hw, s * (hw + 0.3), WALK_Y, LAYER.sidewalk, CURB, 'along');
-      // Downtown-style main streets have wide sidewalks to the curb; elsewhere a grass boulevard comes first.
-      const [a, b] = kind === 'primary' || kind === 'secondary' ? [hw + 0.3, hw + 3.0] : [hw + 2.4, hw + 3.9];
-      band(S.walk, inner, s * a, s * b, WALK_Y, LAYER.sidewalk, WALK, 'along');
-    }
-  }
   const lanes = lanesTag || Math.max(1, Math.round(w / 3.6));
   if (freeway) {
     for (const s of [-1, 1]) S.paint.strip(inner, s * (hw - 0.375), 0.15, s < 0 && oneway ? PAINT_YELLOW : PAINT_WHITE);
@@ -686,24 +521,84 @@ function lampSpots(r, out) {
   }
 }
 
-/** A round patch of asphalt where streets meet, so the corners curve. */
-function junctionGeo(R, x, z, rad) {
-  const r = rad + 1.2, segs = Math.max(12, Math.ceil(r * 2 * Math.PI / 3)), rings = Math.max(2, Math.ceil(r / 2.5));
-  const at = (a, rr) => [x + Math.cos(a) * rr, ROAD_Y, z + Math.sin(a) * rr], U = (p) => [p[0] / 4, p[2] / 4];
-  const up = (p, b, c) => {
-    const nY = (b[2] - p[2]) * (c[0] - p[0]) - (b[0] - p[0]) * (c[2] - p[2]);
-    if (nY < 0) [b, c] = [c, b];
-    R.tri(p, b, c, U(p), U(b), U(c), LAYER.asphalt, ASPHALT.local);
-  };
-  // Rings about 2.5 m apart, so a big intersection on a slope still lies on the ground.
-  for (let k = 0; k < segs; k++) {
-    const a0 = k / segs * Math.PI * 2, a1 = (k + 1) / segs * Math.PI * 2;
-    up([x, ROAD_Y, z], at(a0, r / rings), at(a1, r / rings));
-    for (let q = 1; q < rings; q++) {
-      const q0 = at(a0, r * q / rings), q1 = at(a1, r * q / rings), s0 = at(a0, r * (q + 1) / rings), s1 = at(a1, r * (q + 1) / rings);
-      up(q0, s0, s1);
-      up(q0, s1, q1);
+/**
+ * A strip whose cross-section is a line of [metres out from the path, height] points, along a polyline, out to its sg
+ * side, facing the street and up; laid on the ground. uv runs along it and across it, in metres over the layer's size.
+ */
+function profile(G, pts, sg, section, layer, col) {
+  pts = densify(pts, 4);
+  if (pts.length < 2) return;
+  const n = miters(pts), cum = arcLengths(pts), [lw, lh] = LAYER_M[layer];
+  let v0 = 0;
+  for (let k = 0; k + 1 < section.length; k++) {
+    const [d0, y0] = section[k], [d1, y1] = section[k + 1], v1 = v0 + Math.hypot(d1 - d0, y1 - y0);
+    const P = (i, d, y) => [pts[i][0] + n[i][0] * d * sg, y, pts[i][1] + n[i][1] * d * sg];
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const a = P(i, d0, y0), b = P(i, d1, y1), c = P(i + 1, d1, y1), d = P(i + 1, d0, y0);
+      const ua = [cum[i] / lw, v0 / lh], ub = [cum[i] / lw, v1 / lh], uc = [cum[i + 1] / lw, v1 / lh], ud = [cum[i + 1] / lw, v0 / lh];
+      if (sg > 0) G.quad(a, b, c, d, ua, ub, uc, ud, layer, col);
+      else G.quad(a, d, c, b, ua, ud, uc, ub, layer, col);
     }
+    v0 = v1;
+  }
+}
+const CORE = [-800, -1150, 950];   // downtown: its middle and how far it goes (m)
+/**
+ * One side of a street from its roadway's edge out: the kerb, the grass boulevard and the sidewalk (or a main street's
+ * walk to the kerb), and the ground sloping back down behind it. path is the line `at` metres in from the edge; stretches
+ * that would stand in another street (id: this one's own) are left out.
+ */
+function sideGeo(S, path, sg, at, main, id, turn = false) {
+  // downtown's walks are paved from the kerb to the buildings
+  const core = Math.hypot(path[0][0] - CORE[0], path[0][1] - CORE[1]) < CORE[2];
+  main ||= core;
+  const pts = densify(path, 3), n = miters(pts);
+  const clear = (i) => !roadOf(pts[i][0] + n[i][0] * sg * (at + 0.3), pts[i][1] + n[i][1] * sg * (at + 0.3), -0.35, id);
+  let run = [];
+  const lay = () => {
+    if (run.length >= 2) {
+      profile(S.curb, run, sg, [[at, ROAD_Y - 0.03], [at, WALK_Y], [at + 0.2, WALK_Y]], LAYER.sidewalk, CURB);
+      const w0 = main ? 0.2 : turn ? 1.9 : 2.4, w1 = core ? 4.6 : main ? 3.0 : 3.9;
+      if (!main) profile(S.verge, run, sg, [[at + 0.2, WALK_Y], [at + w0, WALK_Y]], LAYER.grass, WHITE);
+      profile(S.walk, run, sg, [[at + w0, WALK_Y], [at + w1, WALK_Y]], LAYER.sidewalk, WALK);
+      profile(main ? S.walk : S.verge, run, sg, [[at + w1, WALK_Y], [at + w1 + 1.4, -0.03]], main ? LAYER.sidewalk : LAYER.grass, main ? WALK : WHITE);
+    }
+    run = [];
+  };
+  for (let i = 0; i < pts.length; i++) { if (id < -1 || clear(i)) run.push(pts[i]); else lay(); }
+  lay();
+}
+/** Where streets meet: the asphalt out to the kerbs' turns, and the kerbs, walks and grass round them. */
+function junctionGeo(S, C) {
+  const ring = [];
+  // (points no more than 4 m apart round it, across the streets' mouths too, so it lies on the ground)
+  for (const b of C.bends) ring.push(...b.line);
+  for (let k = ring.length - 1; k >= 0; k--) ring.splice(k, 2, ...densify([ring[k], ring[(k + 1) % ring.length]], 4).slice(0, -1), ...(k + 1 < ring.length ? [ring[k + 1]] : []));
+  const U = (p) => [p[0] / 4, p[2] / 4], R = Math.max(1, Math.ceil(C.r / 4));
+  for (let k = 0; k < ring.length; k++) {
+    const p = ring[k], q = ring[(k + 1) % ring.length];
+    // (clockwise as seen from above is up here; a pair that turns back on itself, at a merge, has nothing in it)
+    if ((p[0] - C.x) * (q[1] - C.z) - (p[1] - C.z) * (q[0] - C.x) <= 1e-3) continue;
+    const at = (v, f) => [C.x + (v[0] - C.x) * f, ROAD_Y, C.z + (v[1] - C.z) * f];
+    for (let r = 0; r < R; r++) {
+      const a = at(p, r / R), b = at(q, r / R), c = at(q, (r + 1) / R), d = at(p, (r + 1) / R);
+      S.road.tri(d, a, c, U(d), U(a), U(c), LAYER.asphalt, ASPHALT.local);
+      if (r) S.road.tri(a, b, c, U(a), U(b), U(c), LAYER.asphalt, ASPHALT.local);
+    }
+  }
+  // (the kerb line runs from one leg's edge to the next's, with the street on its left: the walk is out on the other side)
+  for (const b of C.bends) if (b.kerbed && b.turn) sideGeo(S, b.line, -1, 0, b.main, -1, true);
+}
+/** The line you stop at, before the crosswalk, across the lanes coming in to a signalled corner. */
+function stopLines(P, C) {
+  if (!C.signal) return;
+  for (const l of C.legs) {
+    if (isFreeway(l.ni) || l.ni === 0 || (l.dir && l.start)) continue;      // (one way, away from here)
+    const s = Math.max(...l.cut, ...C.legs.map((o) => (o === l ? 0 : o.hw))) + 4.4;
+    if (s > l.len * 0.6) continue;
+    // coming in, its right-hand lanes are on the (uz, -ux) side of the way out
+    const x = C.x + l.ux * s, z = C.z + l.uz * s, a = 0.25, b = l.hw - 0.4, from = l.dir ? -b : a;
+    P.strip([[x + l.uz * from, z - l.ux * from], [x + l.uz * b, z - l.ux * b]], 0, 0.45, PAINT_WHITE);
   }
 }
 /** Ladder-style crosswalk: white bars 0.6 m wide running with the traffic, across the whole street. */
@@ -739,88 +634,20 @@ function signGeo(G, B, s, atlas) {
 }
 
 /* --------------------------- [Mpls] Street furniture ---------------------------
-   What the city and OpenStreetMap say stands along the streets (bake_tiles.py fu): hydrants, benches, litter bins, bus
-   stop signs and shelters, Nice Ride docks, mailboxes, wooden utility poles, bike racks and the light rail's platform
-   canopies. Simple boxes in the facade array's plain layers, each turned by ang (towards the street: +x local).    */
-const FURN = {
-  hydrant: color('#d9a91c'), cap: color('#3a3c3f'), bench: color('#2f3a33'), wood: color('#8a6a4a'), bin: color('#2b2d30'),
-  sign: color('#f4f4f0'), signBand: color('#1d4f91'), steel: color('#6d7277'), glass: color('#cfe0ea'), roof: color('#3b4046'),
-  nice: color('#6cae3e'), mailbox: color('#1f4e8c'), pole: color('#6b5440'), rack: color('#8b9095'),
-};
+   What the city and OpenStreetMap say stands along the streets (bake_tiles.py fu), drawn by mpls-furniture.js.     */
 // Footprints for collision: [kind] = [half length along, half width across, height] (null: nothing to hit)
 export const FURN_SIZE = [[0.2, 0.2, 0.8], [0.9, 0.3, 0.9], [0.3, 0.3, 1.0], [0.05, 0.05, 2.9], [1.8, 0.8, 2.6],
   [4, 0.4, 1.2], [0.3, 0.3, 1.2], [0.16, 0.16, 11], null, null];
-function furnitureGeo(G, kind, x, z, ang) {
-  const base = G.seat([[x, z]]);
-  const P = localFrame(x, z, ang);                  // local u: towards the street, w: along it
-  const box = (u, y, w, su, sy, sw, layer, col, top = layer) => {
-    const [bx, , bz] = P(u, 0, w);
-    boxGeo(G, bx, y, bz, su, sy, sw, ang, layer, top, col);
-  };
-  const M = LAYER.metal, C = LAYER.concPlain;
-  switch (kind) {
-    case 0:   // a fire hydrant: barrel, bonnet and two nozzles
-      box(0, 0, 0, 0.26, 0.62, 0.26, M, FURN.hydrant);
-      box(0, 0.62, 0, 0.2, 0.14, 0.2, M, FURN.cap);
-      box(0, 0.36, 0, 0.44, 0.1, 0.1, M, FURN.hydrant);
-      break;
-    case 1:   // a bench: seat and back on two legs, facing the street
-      box(-0.08, 0.42, 0, 0.42, 0.06, 1.8, M, FURN.wood);
-      box(-0.3, 0.45, 0, 0.06, 0.45, 1.8, M, FURN.wood);
-      for (const w of [-0.75, 0.75]) box(-0.1, 0, w, 0.45, 0.42, 0.06, M, FURN.bench);
-      break;
-    case 2:   // a litter bin
-      box(0, 0, 0, 0.55, 0.95, 0.55, M, FURN.bin);
-      break;
-    case 3:   // a bus stop sign: a post and a Metro Transit plate facing along the street
-      box(0, 0, 0, 0.07, 2.9, 0.07, M, FURN.steel);
-      box(0, 2.2, 0.26, 0.04, 0.6, 0.45, M, FURN.sign);
-      box(0, 2.62, 0.26, 0.045, 0.16, 0.45, M, FURN.signBand);
-      break;
-    case 4:   // a bus shelter: glass back and ends, a dark roof, a bench inside, open to the street
-      box(-0.75, 0, 0, 0.05, 2.3, 3.6, LAYER.glass, FURN.glass);
-      for (const w of [-1.8, 1.8]) box(-0.15, 0, w, 1.2, 2.3, 0.05, LAYER.glass, FURN.glass);
-      for (const [u, w] of [[-0.75, -1.8], [-0.75, 1.8], [0.45, -1.8], [0.45, 1.8]]) box(u, 0, w, 0.08, 2.4, 0.08, M, FURN.roof);
-      box(-0.15, 2.4, 0, 1.6, 0.14, 3.9, M, FURN.roof);
-      box(-0.5, 0.42, 0, 0.35, 0.06, 2.2, M, FURN.steel);
-      break;
-    case 5:   // a Nice Ride dock: the green kiosk and a row of docking posts along the curb
-      box(0, 0, -3.6, 0.45, 2.1, 0.6, M, FURN.nice);
-      box(0, 0, 0.6, 0.12, 0.08, 7.2, M, FURN.steel);
-      for (let w = -2.6; w <= 3.8; w += 0.8) box(0, 0, w, 0.12, 0.8, 0.14, M, FURN.nice);
-      break;
-    case 6:   // a blue USPS mailbox
-      box(0, 0, 0, 0.5, 1.15, 0.5, M, FURN.mailbox);
-      break;
-    case 7:   // a wooden utility pole with its crossarm
-      box(0, -0.3, 0, 0.28, 11.3, 0.28, LAYER.fence, FURN.pole);
-      box(0, 10.2, 0, 0.12, 0.12, 2.4, LAYER.fence, FURN.pole);
-      break;
-    case 8:   // a bike rack: three hoops along the walk
-      for (const w of [-0.8, 0, 0.8]) {
-        box(0, 0, w - 0.3, 0.05, 0.85, 0.05, M, FURN.rack);
-        box(0, 0, w + 0.3, 0.05, 0.85, 0.05, M, FURN.rack);
-        box(0, 0.82, w, 0.05, 0.05, 0.65, M, FURN.rack);
-      }
-      break;
-    case 9: { // a light rail platform's canopy, 30 m along the track: posts every 6 m and a roof
-      const Q = localFrame(x, z, ang);
-      for (let u = -15; u <= 15; u += 6) { const [bx, , bz] = Q(u, 0, 0); boxGeo(G, bx, 0, bz, 0.2, 3.3, 0.2, ang, M, M, FURN.steel); }
-      const [bx, , bz] = Q(0, 0, 0);
-      boxGeo(G, bx, 3.3, bz, 31, 0.18, 3.4, ang, M, M, FURN.roof);
-      boxGeo(G, bx, 0, bz, 30, 0.3, 3.0, ang, C, C, CONCRETE);
-      break;
-    }
-  }
-  return base;
-}
 
 /**
  * A hero building (tools/hero_house.py): one real building modelled in detail from the full LiDAR survey
  * and an aerial photo, triangle by triangle, standing on the ground at its centre.
  */
+let heroY = {};                    // index.json heroY: the height each was modelled to stand at
+export function setHeroes(y) { heroY = y || {}; }
+const heroBase = (x, z) => heroY[x + ',' + z] ?? groundH(x, z);
 function heroGeo(G, S, hx) {
-  const base = groundH(hx.x, hx.z);
+  const base = heroBase(hx.x, hx.z);
   for (const ring of hx.rings) for (let i = 0; i < ring.length; i++) {
     const a = ring[i], b = ring[(i + 1) % ring.length];
     S.add(a[0], a[1], b[0], b[1], 0, base + hx.top);
@@ -898,24 +725,37 @@ export const PIECE = 500;
  * building another module draws.
  */
 export function buildTile(x0, z0, tile, data, isStadium, sidewalkAt = null) {
+  clearFronts(data);
   const pieces = new Map();
   const pieceAt = (x, z) => {
     const n = tile / PIECE;
     const i = clamp(Math.floor((x - x0) / PIECE), 0, n - 1), j = clamp(Math.floor((z - z0) / PIECE), 0, n - 1);
     let T = pieces.get(j * 8 + i);
     if (!T) {
-      T = { key: j * 8 + i, cx: x0 + (i + 0.5) * PIECE, cz: z0 + (j + 0.5) * PIECE, G: new Geo(), h: [], g: [], t: [], f: [], s: [], rd: [], jn: [], cw: [], lp: [], fu: [] };
+      T = { key: j * 8 + i, cx: x0 + (i + 0.5) * PIECE, cz: z0 + (j + 0.5) * PIECE, G: new Geo(), B: new Geo(), bl: [], sk: [], h: [], g: [], t: [], f: [], s: [], rd: [], jn: [], cw: [], lp: [], fu: [] };
       pieces.set(j * 8 + i, T);
     }
     return T;
   };
   const S = new Solids();
   const stadium = [];
+  const drawn = [];
   for (const b of data.b) {
     const { cx, cz } = buildingRings(b);
-    building(null, S, b.slice());
-    if (isStadium(b, cx, cz)) { stadium.push(buildingRings(b).rings[0]); continue; }
-    building(pieceAt(cx, cz).G, null, b.slice());
+    buildingSolid(S, b);
+    if (isStadium(b, cx, cz)) stadium.push(buildingRings(b).rings[0]);
+    else drawn.push(b);
+  }
+  // [Mpls] (looked over together first: which walls face a street, or a neighbour)
+  for (const it of survey(drawn)) {
+    const T = pieceAt(it.cx, it.cz);
+    T.bl.push(it);
+    mass(T.G, T.B, it);
+  }
+  for (const s of skywaysIn(x0, z0, x0 + tile, z0 + tile)) {
+    const T = pieceAt(s.x, s.z);
+    T.sk.push(s);
+    skyway(T.G, s);
   }
   for (const hx of data.hx || []) heroGeo(pieceAt(hx.x, hx.z).G, S, hx);
   // Collision for everything now; the shapes of the small things wait until they're near.
@@ -952,7 +792,7 @@ export function buildTile(x0, z0, tile, data, isStadium, sidewalkAt = null) {
       const ax = f[2 + i * 2], az = f[3 + i * 2], bx = f[4 + i * 2], bz = f[5 + i * 2];
       const top = Math.max(groundH(ax, az), groundH(bx, bz)) + FENCE_H[f[0]], r = f[0] === 2 ? 0.45 : 0.1;
       const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 2));
-      const clear = (k) => !onDeckRoadway(ax + (bx - ax) * k / n, az + (bz - az) * k / n, FENCE_H[f[0]] + 0.6, 1.5);
+      const clear = (k) => { const x = ax + (bx - ax) * k / n, z = az + (bz - az) * k / n; return !onDeckRoadway(x, z, top - groundH(x, z) + 0.4, 1.5); };
       let from = -1;
       for (let k = 0; k <= n; k++) {
         const ok = clear(k);
@@ -1014,8 +854,8 @@ export function buildTile(x0, z0, tile, data, isStadium, sidewalkAt = null) {
   }
   const out = [];
   for (const T of pieces.values()) {
-    out.push({ key: T.key, cx: T.cx, cz: T.cz, city: T.G.arrays(), detail: T.h.length + T.g.length + T.t.length + T.f.length + T.s.length + T.rd.length + T.lp.length + T.fu.length > 0 });
-    T.G = null;
+    out.push({ key: T.key, cx: T.cx, cz: T.cz, city: T.G.arrays(), base: T.B.arrays(), detail: T.bl.length + T.sk.length + T.h.length + T.g.length + T.t.length + T.f.length + T.s.length + T.rd.length + T.lp.length + T.fu.length > 0 });
+    T.G = T.B = null;
   }
   const corners = [];
   for (let i = 0; i < data.s.length; i += 6) corners.push(...data.s.slice(i, i + 6));
@@ -1090,6 +930,73 @@ export function fitTrees(data, x0, z0, tile, { wetAt, grassAt, sidewalkAt, bridg
 }
 
 /**
+ * Out of the streets: signs, hydrants, bus stops and the like were put beside OpenStreetMap's centrelines, and some stand
+ * in the roadway as drawn (a wide street, the other half of a divided one, a corner's turn). Each goes out past the kerb
+ * it's nearest, or goes; a house or a garage whose corner is over a street moves back clear of it, no more than 4 m.
+ * Rewrites data.s, data.fu, data.h and data.g.
+ */
+export function fitStreetside(data) {
+  const n = { moved: 0, gone: 0 };
+  const posts = (list, size, ix, off) => {
+    const out = [];
+    for (let i = 0; i < list.length; i += size) {
+      const rec = list.slice(i, i + size), clear = off(rec);
+      let x = rec[ix] / 10, z = rec[ix + 1] / 10, on = roadOf(x, z, clear), tries = 0;
+      for (; on && tries < 3; tries++) {
+        const r = on.r || 1, ux = on.r > 1e-3 ? (x - on.px) / r : 1, uz = on.r > 1e-3 ? (z - on.pz) / r : 0;
+        x = on.px + ux * (on.hw + clear + 0.15); z = on.pz + uz * (on.hw + clear + 0.15);
+        on = roadOf(x, z, clear);
+      }
+      if (on) { n.gone++; continue; }
+      if (tries) { n.moved++; rec[ix] = Math.round(x * 10); rec[ix + 1] = Math.round(z * 10); }
+      out.push(...rec);
+    }
+    return out;
+  };
+  data.s = posts(data.s, 6, 0, () => 0.45);
+  if (data.fu) data.fu = posts(data.fu, 4, 1, (f) => (f[0] === 4 ? 1.3 : f[0] === 9 ? -1e3 : 0.45));
+  const boxes = (list, size) => {
+    const out = [];
+    for (let i = 0; i < list.length; i += size) {
+      const rec = list.slice(i, i + size), P0 = [rec[0], rec[1]];
+      let ok = false;
+      for (let tries = 0; tries < 4 && !ok; tries++) {
+        const P = localFrame(rec[0] / 10, rec[1] / 10, rec[2] / 100), W = rec[3] / 20, D = rec[4] / 20;
+        let worst = null, wd = 0;
+        for (const u of [-1, 0, 1]) for (const w of [-1, 0, 1]) {
+          const q = P(u * W, 0, w * D), on = roadOf(q[0], q[2], 0.3, -1, false);
+          if (on && on.hw + 0.3 - on.r > wd) { wd = on.hw + 0.3 - on.r; worst = on; }
+        }
+        if (!worst) { ok = true; break; }
+        const dx = rec[0] / 10 - worst.px, dz = rec[1] / 10 - worst.pz, L = Math.hypot(dx, dz) || 1;
+        rec[0] += Math.round(dx / L * (wd + 0.2) * 10); rec[1] += Math.round(dz / L * (wd + 0.2) * 10);
+        if (Math.hypot(rec[0] - P0[0], rec[1] - P0[1]) > 40) break;
+      }
+      if (!ok) { n.gone++; continue; }
+      if (rec[0] !== P0[0] || rec[1] !== P0[1]) n.moved++;
+      out.push(...rec);
+    }
+    return out;
+  };
+  data.h = boxes(data.h, 12);
+  data.g = boxes(data.g, 8);
+  return n;
+}
+/** A wall's stretches that don't stand in a street: a building over one is driven through (as [[t0, t1], ...] along it). */
+export function outOfStreets(a, b, H) {
+  const L = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.max(1, Math.ceil(L)), out = [];
+  let from = -1;
+  for (let k = 0; k < n; k++) {
+    const t = (k + 0.5) / n, x = a[0] + (b[0] - a[0]) * t, z = a[1] + (b[1] - a[1]) * t;
+    const free = !roadOf(x, z, -0.5, -1, false) && !onDeckRoadway(x, z, H, -0.5);
+    if (free && from < 0) from = k;
+    if (!free && from >= 0) { out.push([from / n, k / n]); from = -1; }
+  }
+  if (from >= 0) out.push([from / n, 1]);
+  return out;
+}
+
+/**
  * What the maps draw of a tile (mpls-map.js): roads as [kind, width, n, x, z, ...] and footprints (buildings, houses,
  * garages) as [n, x, z, ...], flat.
  */
@@ -1113,19 +1020,62 @@ function mapShapes(data) {
 }
 
 /**
- * A piece's detail: houses, garages, fences, signs and street furniture (city), streets (road, concrete, brick, walk,
+ * [Mpls] Packs the meshes in what a tile or a piece came to ({ position, normal, ... } not indexed), in place, before they go
+ * to the page: a wall's two triangles share its corners, and the normals are bytes. Looks the same in half the memory.
+ */
+const PER = { position: 3, normal: 3, uv: 2, la: 2, paint: 3, room: 4, lit: 1, side: 2 };
+export function packMeshes(o) {
+  if (!o || typeof o !== 'object' || ArrayBuffer.isView(o)) return o;
+  if (!(o.position instanceof Float32Array && o.normal instanceof Float32Array) || o.index) {
+    if (o.constructor === Object || Array.isArray(o)) for (const v of Object.values(o)) packMeshes(v);
+    return o;
+  }
+  const n = o.position.length / 3, A = [];
+  for (const k of Object.keys(o)) {
+    const s = k === 'color' ? (o.color instanceof Uint8Array ? 4 : 3) : PER[k];
+    if (s && ArrayBuffer.isView(o[k]) && o[k].length === n * s) A.push([k, o[k], s]);
+  }
+  const from = new Uint32Array(n), index = new Uint32Array(n), P = o.position;
+  let m = 0;
+  for (let v = 0; v < n; v++) {
+    let hit = -1;
+    for (let q = m - 1; q >= 0 && q >= m - 6 && hit < 0; q--) {
+      const w = from[q];
+      if (P[v * 3] !== P[w * 3] || P[v * 3 + 1] !== P[w * 3 + 1] || P[v * 3 + 2] !== P[w * 3 + 2]) continue;
+      let same = true;
+      for (let a = 0; a < A.length && same; a++) { const [, B, s] = A[a]; for (let e = 0; e < s; e++) if (B[v * s + e] !== B[w * s + e]) { same = false; break; } }
+      if (same) hit = q;
+    }
+    if (hit < 0) { from[m] = v; hit = m++; }
+    index[v] = hit;
+  }
+  for (const [k, B, s] of A) {
+    const bytes = k === 'normal', to = bytes ? 4 : s, C = bytes ? new Int8Array(m * 4) : new B.constructor(m * s);
+    for (let q = 0; q < m; q++) for (let e = 0; e < s; e++) C[q * to + e] = bytes ? Math.round(B[from[q] * s + e] * 127) : B[from[q] * s + e];
+    o[k] = C;
+  }
+  o.index = m < 65535 ? Uint16Array.from(index) : index;
+  return o;
+}
+
+/**
+ * A piece's detail: houses and garages (houses: mpls-houses.js), fences, signs and street furniture (city), streets (road, concrete, brick, walk,
  * curb, trail, paint), sign blades (signs), lamp spots ([x, z, angle, fixture] flat) and tree sites ([x, y, z, h, r] flat).
  */
-export function buildDetail(T, atlas) {
+export function buildDetail(T, atlas, signRes = 84, sidewalkAt = null, low = false) {
   const G = new Geo();
-  for (const h of T.h) houseGeo(G, h);
-  for (const g of T.g) garageGeo(G, g);
   T.f.forEach((f, n) => fenceGeo(G, f, n + f[2]));
   const B = { p: [], uv: [] };
-  if (atlas) for (const s of T.s) signGeo(G, B, s, atlas);
-  for (const [kind, x10, z10, a100] of T.fu) furnitureGeo(G, kind, x10 / 10, z10 / 10, a100 / 100);
+  const F = new Geo();                         // what a car can knock down: a mesh of its own (mpls-debris.js cuts it)
+  if (atlas) for (const s of T.s) signGeo(F, B, s, atlas);
+  // [Mpls] the big buildings' cornices, shopfronts and roofs, the skyways' framing, the street furniture
+  const D = nearSet(G, signRes < 60);
+  for (const it of T.bl) dress(D, it);
+  for (const s of T.sk) skyway(G, s, D);
+  D.G = F;
+  for (const [kind, x10, z10, a100] of T.fu) furniture(D, kind, x10 / 10, z10 / 10, a100 / 100);
   const S = {
-    road: new Geo(true), walk: new Geo(true), curb: new Geo(true), trail: new Geo(true), paint: new PaintGeo(),
+    road: new Geo(true), walk: new Geo(true), curb: new Geo(true), trail: new Geo(true), verge: new Geo(true), paint: new PaintGeo(),
     concrete: new Geo(true), brick: new Geo(true), posts: [],
   };
   for (const r of T.rd) streetGeo(S, r);
@@ -1134,7 +1084,11 @@ export function buildDetail(T, atlas) {
     G.seat([[S.posts[k], S.posts[k + 1]]]);
     boxGeo(G, S.posts[k], 0, S.posts[k + 1], 0.1, 0.9, 0.1, 0, LAYER.metal, LAYER.metal, POST_WHITE);
   }
-  for (const [x, z, r] of T.jn) junctionGeo(S.road, x / 10, z / 10, r / 10);
+  for (const C of corners) {
+    if (Math.abs(C.x - T.cx) > PIECE / 2 || Math.abs(C.z - T.cz) > PIECE / 2 || C.x === T.cx - PIECE / 2 || C.z === T.cz - PIECE / 2) continue;
+    junctionGeo(S, C);
+    stopLines(S.paint, C);
+  }
   for (const [x, z, a, w] of T.cw) crosswalkGeo(S.paint, x / 10, z / 10, a / 100, w / 10);
   // [Mpls] The city's own lights where it has them; along a street with none of them near, lamps spaced as Slop New
   // York's (lampSpots: the lights the city doesn't own, Xcel Energy's, aren't in its data)
@@ -1175,7 +1129,7 @@ export function buildDetail(T, atlas) {
     signs = { position, normal: flatNormals(position), uv: Float32Array.from(B.uv) };
   }
   return {
-    city: G.arrays(), road: S.road.arrays(), walk: S.walk.arrays(), curb: S.curb.arrays(), trail: S.trail.arrays(),
+    city: G.arrays(), loose: F.arrays(), houses: buildHouses(T, { groundH, PAL, sidewalkAt, low }), shopSigns: D.signs.arrays(signRes), shopGlass: D.glass.arrays(), clear: D.clear.arrays(), road: S.road.arrays(), walk: S.walk.arrays(), curb: S.curb.arrays(), trail: S.trail.arrays(), verge: S.verge.arrays(),
     concrete: S.concrete.arrays(), brick: S.brick.arrays(),
     paint: S.paint.arrays(), signs, lamps: Float32Array.from(lamps), trees: Float32Array.from(trees),
   };
@@ -1200,6 +1154,9 @@ export function groundGrid(x0, z0, tile) {
     const hz = groundH(x0 + i * GR.step, z0 + (j + 1) * GR.step) - groundH(x0 + i * GR.step, z0 + (j - 1) * GR.step);
     const L = Math.hypot(hx, s, hz);
     normal[k] = -hx / L; normal[k + 1] = s / L; normal[k + 2] = -hz / L;
+    // [Mpls] tucked a little under the streets, which are drawn on the ground: it can't come up through them between
+    // their corners (its shape is the ground's all the same: groundH's)
+    if (roadOf(x0 + i * GR.step, z0 + j * GR.step, -0.3, -1, false)) position[k + 1] -= 0.15;
   }
   return { position, normal, mid: (lo + hi) / 2, span: (hi - lo) / 2 };
 }
@@ -1207,20 +1164,46 @@ export function groundGrid(x0, z0, tile) {
 /**
  * The river and the lakes on a tile: flat quads over its deep-water cells (surface: the tile's map read back, n by n,
  * 2 = deep water), a cell every `step` map pixels, runs along each row merged (no longer than 64 m, so the water
- * still steps down the river), each run level at its corners' mean height: { position, normal } or null.
+ * still steps down the river), each run level at its lowest cell's height: { position, normal } or null.
  */
 export function waterArrays(surface, n, x0, z0, tile, step = 2) {
   const cells = n / step, size = tile / cells, maxRun = Math.max(1, Math.round(64 / size));
   const wet = (i, j) => surface[(j * step + (step >> 1)) * n + i * step + (step >> 1)] === 2;
+  // A cell's level is its lowest corner's: at the shore the others are up the bank, which stands out of the water
+  const level = (i, j) => {
+    const x = x0 + i * size, z = z0 + j * size;
+    return Math.min(groundH(x, z), groundH(x + size, z), groundH(x, z + size), groundH(x + size, z + size));
+  };
+  // evened out over the cells round about, and shared at the corners: no steps between one stretch and the next
+  let L = new Float32Array(cells * cells).fill(NaN);
+  for (let j = 0; j < cells; j++) for (let i = 0; i < cells; i++) if (wet(i, j)) L[j * cells + i] = level(i, j);
+  const mean = (A, i0, i1, j0, j1) => {
+    let sum = 0, k = 0;
+    for (let j = Math.max(0, j0); j <= Math.min(cells - 1, j1); j++) for (let i = Math.max(0, i0); i <= Math.min(cells - 1, i1); i++) { const v = A[j * cells + i]; if (v === v) { sum += v; k++; } }
+    return k ? sum / k : NaN;
+  };
+  for (let pass = 0; pass < 3; pass++) {
+    const next = new Float32Array(L);
+    for (let j = 0; j < cells; j++) for (let i = 0; i < cells; i++) if (L[j * cells + i] === L[j * cells + i]) next[j * cells + i] = mean(L, i - 1, i + 1, j - 1, j + 1);
+    L = next;
+  }
+  const w = cells + 1, H = new Float32Array(w * w);
+  for (let j = 0; j < w; j++) for (let i = 0; i < w; i++) H[j * w + i] = mean(L, i - 1, i, j - 1, j) + 0.15;
   const pos = [];
   for (let j = 0; j < cells; j++) {
     for (let i = 0; i < cells;) {
       if (!wet(i, j)) { i++; continue; }
-      let e = i;
-      while (e < cells && wet(e, j) && e - i < maxRun) e++;
-      const ax = x0 + i * size, bx = x0 + e * size, az = z0 + j * size, bz = az + size;
-      const y = (groundH(ax, az) + groundH(bx, az) + groundH(ax, bz) + groundH(bx, bz)) / 4 + 0.15;
-      pos.push(ax, y, az, ax, y, bz, bx, y, az, bx, y, az, ax, y, bz, bx, y, bz);
+      // as long a strip as lies flat, to 3 cm along both its edges
+      const p = j * w + i, q = p + w;
+      let e = i + 1;
+      for (; e < cells && wet(e, j) && e - i < maxRun; e++) {
+        const n = e + 1 - i;
+        let ok = true;
+        for (let k = 1; k < n && ok; k++) ok = Math.abs(H[p + k] - H[p] - (H[p + n] - H[p]) * k / n) < 0.03 && Math.abs(H[q + k] - H[q] - (H[q + n] - H[q]) * k / n) < 0.03;
+        if (!ok) break;
+      }
+      const ax = x0 + i * size, bx = x0 + e * size, az = z0 + j * size, bz = az + size, ya = H[p], yb = H[q], yc = H[p + e - i], yd = H[q + e - i];
+      pos.push(ax, ya, az, ax, yb, bz, bx, yc, az, bx, yc, az, ax, yb, bz, bx, yd, bz);
       i = e;
     }
   }
@@ -1534,7 +1517,7 @@ export function bridgeList(br8) {
     }
     if (!best) continue;
     best.hero = true;
-    best.h.fill(groundH(H.x, H.z) + H.deck - DECK_TOP + 0.03);
+    best.h.fill(heroBase(H.x, H.z) + H.deck - DECK_TOP + 0.03);
   }
 
   // An approach slab at an end that stops short. The surveyed ground, a node every 10 m, can be a metre or two down
