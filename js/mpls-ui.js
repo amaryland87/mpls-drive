@@ -116,7 +116,7 @@ export function createUI(app, game) {
     (id && s.el.querySelector(`[data-id="${CSS.escape(id)}"]`) || s.el.querySelector('[data-first]'))?.focus({ preventScroll: true });
   }
   const focusables = () => [...(top()?.el || photo?.el || (mapSystem.isFullMapOpen ? $('fullmap-modal') : titleBody) || root).querySelectorAll('button:not(:disabled), input, a[href]')].filter((e) => e.offsetParent !== null);
-  const focusFirst = (el) => (el.querySelector('[data-first]') || el.querySelector('button:not(:disabled)'))?.focus({ preventScroll: true });
+  const focusFirst = (el) => (el.querySelector('[data-first]') || el.querySelector('.sheet-body button:not(:disabled)') || el.querySelector('button:not(:disabled)'))?.focus({ preventScroll: true });
   /** Moves the focus the way an arrow key or a D-pad points: to the nearest thing over there */
   function move(dir) {
     input = dir === 'key' ? input : 'pad';
@@ -297,11 +297,11 @@ export function createUI(app, game) {
           btn(icon('close'), () => close(), { class: 'icon-btn', 'aria-label': 'Close' })),
         h('div', { class: 'xp', title: l.to ? `${(l.to - save.xp).toLocaleString('en-US')} to the next level` : 'Top level' }, h('span', { style: `transform:scaleX(${l.share})` })),
         m && h('div', { class: 'now' }, h('div', {}, h('span', { class: 'dim' }, 'On the job'), h('b', {}, v?.title || m.offer.title)), h('div', { class: 'pair' }, btn('Start again', () => { resume(); game.retry(); }, { class: 'btn btn-small btn-quiet' }), btn('Drop it', () => { game.cancel(); redraw(); }, { class: 'btn btn-small btn-quiet' }))),
-        h('div', { class: 'device-list', role: 'tabpanel', 'aria-label': 'Offers', 'data-scroll': true }, phoneList(),
+        h('div', { class: 'device-list', role: 'tabpanel', 'aria-label': 'Offers', 'data-scroll': true }, phoneList().map((c, i) => { if (!i) c.dataset.first = ''; return c; }),
           (tab === 'rides' || tab === 'runs') && btn('Look for others', () => { game.offers(true); redraw('others'); }, { class: 'btn btn-quiet more', 'data-id': 'others' }),
           tab === 'places' && h('p', { class: 'note' }, `${save.found.length} of ${NYC_LANDMARKS.length} found. Drive up to one to add it.`)),
         h('div', { class: 'tabs', role: 'tablist' }, [['rides', 'Rides', 'hand'], ['runs', 'Orders', 'bag'], ['circuits', 'Circuits', 'flag'], ['places', 'Places', 'pin']].map(([id, name, ic]) =>
-          btn([icon(ic), h('span', {}, name)], () => { tab = id; redraw(`tab-${id}`); top().el.querySelector('[data-scroll]').scrollTop = 0; }, { role: 'tab', 'aria-selected': String(tab === id), class: tab === id ? 'on' : '', 'data-id': `tab-${id}`, 'data-first': tab === id }))))];
+          btn([icon(ic), h('span', {}, name)], () => { tab = id; redraw(`tab-${id}`); top().el.querySelector('[data-scroll]').scrollTop = 0; }, { role: 'tab', 'aria-selected': String(tab === id), class: tab === id ? 'on' : '', 'data-id': `tab-${id}` }))))];
     }, { label: 'Phone' });
   }
 
@@ -332,7 +332,7 @@ export function createUI(app, game) {
             { class: i === tint ? 'swatch on' : 'swatch', role: 'radio', 'aria-checked': String(i === tint), 'aria-label': c?.name || `Colour ${i + 1}`, style: `--c:${swatch(c)}`, 'data-id': `col-${i}` }))),
           using ? h('div', { class: 'garage-state' }, icon('check'), 'You’re driving this one')
             : s.owned ? btn('Drive this one', () => { game.useCar(v.id, tint); close(); }, { class: 'btn wide', 'data-id': 'use', 'data-first': true })
-              : btn(s.can ? `Buy it for ${price}` : s.why, () => { if (game.buyCar(v.id)) { game.useCar(v.id, tint); redraw('use'); } }, { class: 'btn wide', disabled: !s.can, 'data-id': 'buy', 'data-first': s.can }),
+              : btn(s.can ? `Buy it for ${price}` : s.why, () => { if (game.buyCar(v.id)) { game.useCar(v.id, tint); redraw('use'); } }, { class: `btn wide${s.can ? '' : ' btn-quiet'}`, disabled: !s.can, 'data-id': 'buy', 'data-first': s.can }),
           list.length > 1 && h('div', { class: 'garage-nav' }, btn('Back', () => flip(-1), { class: 'btn btn-quiet', 'data-id': 'prev' }), h('span', {}, `${shown + 1} of ${list.length}`), btn('Next', () => flip(1), { class: 'btn btn-quiet', 'data-id': 'next', 'data-first': !s.can || using })))];
     }, { label: 'Garage', done: () => {
       // Back into the car that's yours: looking isn't buying
@@ -440,7 +440,7 @@ export function createUI(app, game) {
       shotT += dt;
       // Low over the street off the front corner, drifting; the garage walks right round the car
       const still = reduced.matches, a = garage ? e.heading + 0.6 + (spin += still ? 0 : dt * 0.22) : e.heading + 0.52 + (still ? 0 : Math.sin(shotT * 0.09) * 0.28);
-      const r = (garage ? 6.6 : 7.4) * size * (narrow ? 1.35 : 1), up = (garage ? 1.75 : 1.15 + (still ? 0 : (1 - Math.cos(shotT * 0.13)) * 0.7)) * Math.max(0.85, size);
+      const r = (garage ? 6.6 : 7.4) * size * (narrow ? 1.7 : 1), up = (garage ? 1.75 : 1.15 + (still ? 0 : (1 - Math.cos(shotT * 0.13)) * 0.7)) * Math.max(0.85, size);
       eye.set(p.x + Math.sin(a) * r, p.y + up, p.z + Math.cos(a) * r);
       eye.y = Math.max(eye.y, app.surfaceY(eye.x, eye.z, eye.y + 1) + 0.5);
       aim.set(p.x, p.y + (garage ? 0.62 : 1.0) * Math.max(0.8, size), p.z);
@@ -571,7 +571,7 @@ export function createUI(app, game) {
   const TURN = { left: ['right', 1], right: ['right', 0], 'slight-left': ['slight-right', 1], 'slight-right': ['slight-right', 0], 'sharp-left': ['sharp-right', 1], 'sharp-right': ['sharp-right', 0], uturn: ['uturn', 0], straight: ['straight', 0], arrive: ['arrive', 0] };
   let turnKey = '', turnParts = null;
   function turnSign(t, racing) {
-    const on = !!t && t.d > 0 && !(racing && t.kind === 'straight');
+    const on = !!t && t.d > 0 && !(racing && (t.kind === 'straight' || t.kind === 'arrive'));
     show(el['hud-turn'], on);
     if (!on) return;
     const k = `${t.kind}|${t.name}`;

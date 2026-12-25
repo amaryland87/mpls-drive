@@ -5,9 +5,8 @@
 //
 // The rules are forgiving on purpose: running late costs the tip before it costs the job, a crash costs a few dollars,
 // and every job can be dropped or tried again at any moment.
-import { RIDE_PLACES, KITCHENS, RIDERS, LINES, CIRCUITS, levelOf } from './mpls-missions.js';
+import { RIDE_PLACES, KITCHENS, RIDERS, LINES, CIRCUITS, COLORS, levelOf } from './mpls-missions.js';
 import { pointAt, progress } from './mpls-nav.js';
-import { COLORS } from './mpls-markers.js';
 import { saveGame } from './mpls-save.js';
 import { shortName } from './city-config.js';
 
@@ -121,7 +120,7 @@ export function createGame({ app, nav, search, shops = null, save, markers, plac
     setTimeout(() => {
       routing = 0;
       const p = app.player(), g = routeGoal;
-      if (!g) return;
+      if (!g || g.fixed) return; // a circuit's own course isn't to be planned over
       const r = nav.route(p, g, { heading: p.mode === 'helicopter' ? null : p.heading });
       if (g !== routeGoal) return ask();
       route = r; at = 0; off = 0;

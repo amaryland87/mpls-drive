@@ -5,7 +5,6 @@ import * as THREE from 'three/webgpu';
 import { attribute, uniform, uv, vec3, float, fract, smoothstep, abs, max } from 'three/tsl';
 import { pointAt } from './mpls-nav.js';
 
-export const COLORS = { ride: '#ffbe55', delivery: '#ff6a4d', race: '#4fd0f5', goal: '#7be0b0', place: '#ffbe55' };
 const RING = 48;               // points round a ring, each set down on the street
 const RIBBON = 72, STEP = 2.2; // points along the route's line, metres apart
 const LIFT = 0.09;             // over the asphalt
@@ -33,6 +32,9 @@ export function createMarkers(scene, { surfaceY }) {
     columnMat.colorNode = tint.mul(1.2);
     columnMat.opacityNode = float(1).sub(up).pow(2.2).mul(0.42);
   }
+  const postMat = new THREE.MeshBasicNodeMaterial(flat); // a circuit's gate posts: solid enough to read in full sun
+  postMat.colorNode = tint.mul(1.5);
+  postMat.opacityNode = float(0.92).sub(uv().y.mul(0.55));
   const ribbonMat = new THREE.MeshBasicNodeMaterial(flat);
   {
     // Chevrons pointing the way, moving gently along it
@@ -113,8 +115,8 @@ export function createMarkers(scene, { surfaceY }) {
   // A circuit's gates: a pair of posts either side of the street, and a line of light between them on the asphalt
   function gate() {
     const g = new THREE.Group(), posts = [];
-    const geo = columnGeo(0.16);
-    for (let i = 0; i < 2; i++) { const p = new THREE.Mesh(geo, columnMat); p.frustumCulled = false; p.renderOrder = 4; p.scale.set(1, 7, 1); g.add(p); posts.push(p); }
+    const geo = columnGeo(0.24);
+    for (let i = 0; i < 2; i++) { const p = new THREE.Mesh(geo, postMat); p.frustumCulled = false; p.renderOrder = 4; p.scale.set(1, 7, 1); g.add(p); posts.push(p); }
     group.add(g);
     const ring = add(ringGeo(), ringMat, 3);
     let key = '';

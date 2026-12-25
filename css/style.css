@@ -300,7 +300,7 @@ body.driving-fast .mission-foot, body.driving-fast .mission-keys { display: none
 }
 .prompt kbd { min-width: 30px; padding: 5px 8px 4px; font-size: var(--t3); background: var(--c, var(--amber)); color: #1c1000; border: 0; }
 .controls-hint { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px var(--s4); font-size: var(--t2); color: var(--text); text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85); transition: opacity 0.6s; }
-.controls-hint.faded { opacity: 0; height: 0; }
+.controls-hint.faded { opacity: 0; height: 0; overflow: hidden; }
 .hint { display: inline-flex; align-items: center; gap: 4px; }
 .hint-label { margin-left: 3px; font-weight: 500; }
 
@@ -467,7 +467,9 @@ body.touch-enabled .mission-keys button { min-height: 36px; }
   .location { display: none; }
   .hud-top-right { left: var(--edge); justify-content: space-between; }
   .hud-bottom-center { width: calc(100vw - 2 * var(--edge)); bottom: calc(max(var(--edge), env(safe-area-inset-bottom)) + 156px); }
-  .toasts { top: calc(max(var(--edge), env(safe-area-inset-top)) + 240px); }
+  .toasts { top: calc(max(var(--edge), env(safe-area-inset-top)) + 236px); }
+  body.photo-mode .toasts { top: var(--edge); }
+  body.mission-on:not(.photo-mode) .toasts { top: calc(max(var(--edge), env(safe-area-inset-top)) + 292px); }
   .count { font-size: 104px; }
   .title-screen { padding: 9vh 24px 24px; }
   .title-screen::before { background: linear-gradient(180deg, rgba(4, 14, 22, 0.35), rgba(4, 14, 22, 0.78) 45%); }

@@ -386,7 +386,7 @@ export function createNav(graph, streetNames = null) {
     return got;
   }
 
-  return { nearest, stopNear, route, through, labels, nameOf, routable: (li) => !!(main[li * 2] || main[li * 2 + 1]), count,
+  return { nearest, stopNear, route, through, labels, nameOf, kind: (li) => kind[li], line: (li) => pts[li], routable: (li) => !!(main[li * 2] || main[li * 2 + 1]), count,
     share: main.reduce((a, b) => a + b, 0) / main.length };
 }
 

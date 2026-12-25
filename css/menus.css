@@ -40,7 +40,7 @@
 .chip.on { background: var(--amber); color: #221300; font-weight: 600; }
 .chip:disabled { opacity: 0.45; }
 
-.seg { display: inline-flex; padding: 3px; border-radius: 9px; background: rgba(178, 219, 238, 0.1); }
+.seg { display: inline-flex; align-self: flex-start; padding: 3px; border-radius: 9px; background: rgba(178, 219, 238, 0.1); }
 .seg button { min-height: 36px; padding: 4px var(--s3); border-radius: 7px; font-size: var(--t2); font-weight: 500; color: var(--text-2); white-space: nowrap; }
 .seg button:hover { color: var(--text); }
 .seg .on { background: var(--amber); color: #221300; font-weight: 600; }
@@ -67,7 +67,7 @@ input[type='range']::-webkit-slider-runnable-track { height: 6px; border-radius:
 input[type='range']::-moz-range-track { height: 6px; border-radius: 6px; background: linear-gradient(90deg, var(--amber) var(--v, 0), rgba(178, 219, 238, 0.24) var(--v, 0)); }
 input[type='range']::-webkit-slider-thumb { -webkit-appearance: none; width: 20px; height: 20px; margin-top: -7px; border-radius: 50%; background: #fff; }
 input[type='range']::-moz-range-thumb { width: 20px; height: 20px; border: 0; border-radius: 50%; background: #fff; }
-.key-row { display: grid; grid-template-columns: 158px 1fr; gap: var(--s3); align-items: baseline; padding: 6px 0; font-size: var(--t2); }
+.key-row { display: grid; grid-template-columns: 186px 1fr; gap: var(--s3); align-items: baseline; padding: 6px 0; font-size: var(--t2); }
 .keys { display: flex; flex-wrap: wrap; gap: 5px; }
 kbd.pad { background: rgba(79, 208, 245, 0.16); }
 
@@ -80,7 +80,7 @@ kbd.pad { background: rgba(79, 208, 245, 0.16); }
 .xp > span { display: block; height: 100%; background: var(--amber); transform-origin: left; }
 .now { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); padding: var(--s3) 20px; background: rgba(255, 190, 85, 0.13); }
 .now b { display: block; font: 700 var(--t3)/1.25 var(--sign-font); }
-.device-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--s1) var(--s3) var(--s3); display: flex; flex-direction: column; gap: var(--s2); }
+.device-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 6px var(--s3) var(--s3); display: flex; flex-direction: column; gap: var(--s2); }
 .device-list > * { flex: none; }
 .card { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); padding: var(--s3) 14px; border-radius: 12px; background: rgba(178, 219, 238, 0.08); }
 .card:hover:not(:disabled), .card:focus { background: rgba(178, 219, 238, 0.17); }
@@ -144,12 +144,13 @@ kbd.pad { background: rgba(79, 208, 245, 0.16); }
 /* ------------------------------------------------------- Photo mode */
 .photo { position: fixed; inset: 0; z-index: 35; }
 .photo-pad { position: absolute; inset: 0; cursor: move; touch-action: none; }
-.photo-bar { position: absolute; left: 50%; bottom: max(20px, env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; align-items: center; gap: var(--s3); padding: 8px; }
+.photo-bar { position: absolute; left: 50%; bottom: max(20px, env(safe-area-inset-bottom)); transform: translateX(-50%); width: max-content; max-width: calc(100vw - 24px); display: flex; align-items: center; gap: var(--s3); padding: 8px; }
+.photo-bar .btn { white-space: nowrap; }
 .photo-zoom { display: flex; align-items: center; gap: var(--s2); padding-left: var(--s2); font-size: var(--t2); }
 .photo-zoom input { width: 110px; }
 
 @media (max-width: 900px) {
-  .screen.pause { grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--s5); padding: 24px; }
+  .screen.pause { grid-template-columns: minmax(0, 1fr); align-content: start; justify-items: start; gap: var(--s5); padding: 24px 24px 24px 38px; }
   .menu-card { max-width: 560px; }
   .sheet-body.two { grid-template-columns: 1fr; }
 }
@@ -162,7 +163,7 @@ kbd.pad { background: rgba(79, 208, 245, 0.16); }
   .garage-card { width: 100%; gap: var(--s3); padding: var(--s3) var(--s4) var(--s4); }
   .set-row { flex-wrap: wrap; }
   .set-row input[type='range'] { width: 100%; }
-  .menu-card { padding: var(--s4); }
+  .menu-card { padding: var(--s4); margin-left: -14px; width: calc(100% + 14px); }
   .menu-card .seg, .photo-bar .seg { flex-wrap: wrap; }
   .photo-bar { flex-wrap: wrap; justify-content: center; width: calc(100% - 24px); }
 }

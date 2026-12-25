@@ -414,7 +414,7 @@ async function initApp() {
   const app = {
     DEBUG, LOW_POWER, settings, controllerManager, cameraSystem, trafficSystem, lightingSystem, audioSystem, mapSystem, city, touchControls, gamepadControls,
     CAMERA_PRESETS, TELEPORT_LOCATIONS, getLocationLabel, factOf, placesForget: () => places.known.clear(), selectMode, selectCamera, selectTime, teleportTo, placeAt, chooseQuality,
-    canvas: renderer.domElement,
+    canvas: renderer.domElement, markers,
     surfaceY: city.surfaceY,
     get quality() { return LEVELS[quality].id; },
     saveSettings: () => saveSettings(settings),

@@ -44,6 +44,9 @@ export const KITCHENS = [
   ["Sebastian Joe's Ice Cream", "Sebastian Joe's", 'ice cream, so move it'], ['Hard Times Cafe', null, 'coffee and vegan hash']
 ];
 
+/** Each kind of job's colour, on the street, the maps and the cards */
+export const COLORS = { ride: '#ffbe55', delivery: '#ff6a4d', race: '#4fd0f5', goal: '#7be0b0', place: '#ffbe55' };
+
 export const RIDERS = ['Anders', 'Brynn', 'Carol', 'Dewayne', 'Farhiya', 'Greta', 'Hassan', 'Ingrid', 'Jerome', 'Karin', 'Lue', 'Marcy', 'Mai', 'Nels', 'Omar', 'Patrice',
   'Ramona', 'Sven', 'Tou', 'Tanya', 'Wendell', 'Xiong', 'Yusuf', 'Linnea', 'Duane', 'Bev', 'Miguel', 'Rosa', 'Curt', 'Dolores'];
 

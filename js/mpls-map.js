@@ -1,5 +1,5 @@
 import { NYC_LANDMARKS, MAP as BOUNDS, ISLAND_BOUNDS, getLocationLabel, isTypingInField, shortName } from './city-config.js';
-import { COLORS } from './mpls-markers.js';
+import { COLORS } from './mpls-missions.js';
 
 // The radar and the full-screen map ([M]: drag to pan, wheel or buttons to zoom, search, and a click sets a pin to route
 // or jump to). The map is drawn from the city's loaded tiles (mpls-city.js: their streets and footprints) over the whole
@@ -10,16 +10,14 @@ const MIN_ZOOM = 0.04; // full map, pixels per metre: the whole of the map
 const MAX_ZOOM = 3.0; // single lots
 const RADAR_SCALE = 0.32; // radar pixels per metre on the ground (zooms out with altitude)
 
-// In step with css/style.css
+// In step with css/style.css; the buildings and paths on it are mpls-worker.js's (MAPC)
 const MAP = {
-  water: '#0b2a3c',
-  land: '#151a20',
-  streets: '#3a434f',
-  local: '#323a45',
-  path: '#24302a',
-  highway: '#b27a35',
-  buildings: '#262c35',
-  buildingEdge: '#171b21',
+  water: '#0f4a68',
+  land: '#0f2230',
+  park: '#143a35',
+  local: '#33505f',
+  main: '#4d6d7e',
+  highway: '#93703d',
   route: '#4fd0f5',
   pin: '#7be0b0',
   search: '#ffbe55',
@@ -194,17 +192,22 @@ class MplsMapSystem {
     this.dragMoved = false;
     this.pin = null; // picked on the map, not yet the way to go
 
-    // The whole map, small (city/overview.jpg), for where no tile is loaded
-    // dimmed to the graphite palette once, when it arrives (a filter on every redraw is far too slow)
+    // The ground under it all is the map's overview (city/overview.jpg), its colours read once as water, park or land
     this.overview = null;
+    this.streets = null; // [Path2D by class] by square kilometre, from the street graph
     const img = new Image();
     img.onload = () => {
-      const c = document.createElement('canvas');
-      c.width = img.naturalWidth;
-      c.height = img.naturalHeight;
-      const g = c.getContext('2d');
-      g.filter = 'grayscale(0.4) brightness(0.36) contrast(1.12)';
+      const c = document.createElement('canvas'), w = c.width = img.naturalWidth, h = c.height = img.naturalHeight;
+      const g = c.getContext('2d', { willReadFrequently: true });
       g.drawImage(img, 0, 0);
+      const data = g.getImageData(0, 0, w, h), px = new Uint32Array(data.data.buffer), rgb = data.data;
+      const ink = (hex) => { const v = parseInt(hex.slice(1), 16); return 0xff000000 | (v & 255) << 16 | (v & 0xff00) | v >> 16; };
+      const water = ink(MAP.water), park = ink(MAP.park), land = ink(MAP.land);
+      for (let i = 0, k = 0; i < px.length; i++, k += 4) {
+        const r = rgb[k], gr = rgb[k + 1], b = rgb[k + 2];
+        px[i] = b > r + 45 && b > gr + 12 ? water : gr > r + 34 && gr > b + 60 ? park : land;
+      }
+      g.putImageData(data, 0, 0);
       this.overview = c;
       this.fullStaticKey = '';
       this.miniCache = null;
@@ -349,6 +352,7 @@ class MplsMapSystem {
     this.game = game;
     this.nav = nav;
     this.index = index;
+    this.layStreets(nav);
     this.fullStaticKey = '';
     this.miniCache = null;
   }
@@ -365,7 +369,7 @@ class MplsMapSystem {
   choose(pin) {
     this.pin = pin;
     const busy = !!this.game?.mission;
-    if (this.elHoverInfo) this.elHoverInfo.textContent = pin ? pin.name : busy ? 'Your route is set by the job' : 'Click the map to set a pin';
+    if (this.elHoverInfo) this.elHoverInfo.textContent = pin ? pin.name : busy ? 'Your route is set by the job' : `${matchMedia('(any-pointer: coarse)').matches ? 'Tap' : 'Click'} the map to set a pin`;
     if (this.elRoute) this.elRoute.hidden = !pin || busy;
     if (this.elJump) this.elJump.hidden = !pin || busy;
     this.renderFullMap();
@@ -386,9 +390,12 @@ class MplsMapSystem {
       if (lm) hit = { x: lm.x, z: lm.z, name: lm.name };
       const { st = [], pl = [] } = this.index || {}, no = words.match(/^(\d+)\s+(.{2,})$/);
       if (!hit && no) { // 3500 Nicollet Ave: the nearest number on record
-        const s = st.find((r) => shortName(r[0]).toLowerCase().startsWith(no[2])), want = Number(no[1]);
+        const want = Number(no[1]);
         let bd = 60;
-        for (let k = 0; s && k < s[1].length; k += 4) { const d = Math.abs(s[1][k] - want); if (d < bd) { bd = d; hit = { x: s[1][k + 1], z: s[1][k + 2], name: `${s[1][k]} ${shortName(s[0])}` }; } }
+        for (const [name, nums] of st) {
+          if (!shortName(name).toLowerCase().startsWith(no[2])) continue;
+          for (let k = 0; k < nums.length; k += 4) { const d = Math.abs(nums[k] - want); if (d < bd) { bd = d; hit = { x: nums[k + 1], z: nums[k + 2], name: `${nums[k]} ${shortName(name)}` }; } }
+        }
       }
       if (!hit) { const p = pl.find((r) => r[0].toLowerCase().startsWith(low)) || (low.length > 2 && pl.find((r) => r[0].toLowerCase().includes(low))); if (p) hit = { x: p[1], z: p[2], name: p[0] }; }
       if (!hit) { const s = st.find((r) => shortName(r[0]).toLowerCase().startsWith(words)); if (s?.[2]) hit = { x: s[2][0], z: s[2][1], name: shortName(s[0]) }; }
@@ -465,18 +472,42 @@ class MplsMapSystem {
     return { x: Math.max(B.minX + 25, Math.min(B.maxX - 25, p.x)), z: Math.max(B.minZ + 25, Math.min(B.maxZ - 25, p.z)) };
   }
 
-  /** The ground of view v: the overview image dimmed, then every loaded tile's footprints and streets over it */
+  /** The ground of view v: land, parks and water, every loaded tile's footprints and paths, and the streets over them */
   drawWorld(ctx, v) {
     v.world(ctx);
-    ctx.fillStyle = MAP.water;
+    ctx.fillStyle = MAP.land;
     ctx.fillRect(v.minX, v.minZ, v.maxX - v.minX, v.maxZ - v.minZ);
+    ctx.imageSmoothingQuality = 'high';
     if (this.overview) ctx.drawImage(this.overview, BOUNDS.x0, BOUNDS.z0, BOUNDS.x1 - BOUNDS.x0, BOUNDS.z1 - BOUNDS.z0);
-    // every loaded tile's own map (mpls-worker.js draws it): footprints and streets
     const T = this.city.MAP.tile;
-    for (const t of this.city.ready) {
+    if (v.s > 0.09) for (const t of this.city.ready) {
       if (!t.mapImage || t.x0 > v.maxX || t.x0 + T < v.minX || t.z0 > v.maxZ || t.z0 + T < v.minZ) continue;
       ctx.drawImage(t.mapImage, t.x0, t.z0, T, T);
     }
+    ctx.lineCap = ctx.lineJoin = 'round';
+    // As wide as they are, but never too thin to see; the back streets only once they'd be more than a haze
+    for (const [cls, wide, thin] of [['local', 9, 0.8], ['main', 15, 1.5], ['highway', 17, 2]]) {
+      if (cls === 'local' && v.s < 0.075) continue;
+      ctx.strokeStyle = MAP[cls];
+      ctx.lineWidth = Math.max(wide, thin / v.s);
+      for (const q of this.streets || []) if (q[cls] && q.x0 < v.maxX && q.x1 > v.minX && q.z0 < v.maxZ && q.z1 > v.minZ) ctx.stroke(q[cls]);
+    }
+  }
+
+  /** The street graph as paths to stroke, a square kilometre at a time */
+  layStreets(nav) {
+    const cells = new Map(), kinds = { primary: 'main', secondary: 'main', tertiary: 'main', primary_link: 'main', secondary_link: 'main', motorway: 'highway', trunk: 'highway', motorway_link: 'highway', trunk_link: 'highway' };
+    for (let li = 0; li < nav.count; li++) {
+      const P = nav.line(li), cls = kinds[nav.kind(li)] || 'local', key = `${Math.floor(P[0] / 1000)},${Math.floor(P[1] / 1000)}`;
+      let q = cells.get(key);
+      if (!q) cells.set(key, q = { x0: Infinity, x1: -Infinity, z0: Infinity, z1: -Infinity });
+      const path = q[cls] ??= new Path2D();
+      for (let i = 0; i < P.length; i += 2) {
+        if (i) path.lineTo(P[i], P[i + 1]); else path.moveTo(P[i], P[i + 1]);
+        q.x0 = Math.min(q.x0, P[i]); q.x1 = Math.max(q.x1, P[i]); q.z0 = Math.min(q.z0, P[i + 1]); q.z1 = Math.max(q.z1, P[i + 1]);
+      }
+    }
+    this.streets = [...cells.values()];
   }
 
   update() {
@@ -562,13 +593,12 @@ class MplsMapSystem {
       }
     }
     // The big streets' names, where there's room
-    const taken = [[0, 0, 26]];
-    let drawn = 0;
+    const taken = [[0, 0, 44]], said = new Set();
     for (const q of c.names || []) {
       const x = toX(q.x, q.z), y = toY(q.x, q.z);
-      if (drawn > 3 || !inside(x, y, 24) || taken.some(([a, b, r]) => Math.hypot(a - x, b - y) < r)) continue;
+      if (said.size > 3 || said.has(q.name) || !inside(x, y, 26) || taken.some(([a, b, r]) => Math.hypot(a - x, b - y) < r)) continue;
       taken.push([x, y, 46]);
-      drawn++;
+      said.add(q.name);
       streetName(ctx, shortName(q.name), x, y, upright(turn + Math.PI / 2 - q.h), 10.5, 0.92);
     }
 
@@ -625,7 +655,7 @@ class MplsMapSystem {
 
     const ent = this.controllerManager.getActiveEntity();
     if (this.elPlayerInfo) {
-      const text = `You are at ${getLocationLabel(ent.position.x, ent.position.z)}`;
+      const text = `You are at ${this.nameAt(ent.position.x, ent.position.z)}`;
       if (text !== this.playerInfoText) {
         this.playerInfoText = text;
         this.elPlayerInfo.textContent = text;
