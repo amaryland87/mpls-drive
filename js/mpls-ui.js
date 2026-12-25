@@ -653,6 +653,7 @@ export function createUI(app, game) {
       if (behind && Math.abs(x) < 0.02) x = 0.02;
       x /= s; v /= s;
     }
+    if (t > w && v > 0.55 && body.classList.contains('touch-enabled')) { v = 0.42; if (Math.abs(x) < 0.5) x = x < 0 ? -L : L; } // (clear of the stick and the dial, on a phone held upright)
     box.style.transform = `translate(${((x + 1) * w / 2).toFixed(1)}px, ${((v + 1) * t / 2).toFixed(1)}px)`;
     box.classList.toggle('edge', out);
     if (out) attr(box.firstElementChild, 'transform', `rotate(${(Math.atan2(x * w, -v * t) * 180 / Math.PI).toFixed(0)}deg)`);

@@ -1133,19 +1133,36 @@ export function waterArrays(surface, n, x0, z0, tile, step = 2) {
     const x = x0 + i * size, z = z0 + j * size;
     return Math.min(groundH(x, z), groundH(x + size, z), groundH(x, z + size), groundH(x + size, z + size));
   };
+  // evened out over the cells round about, and shared at the corners: no steps between one stretch and the next
+  let L = new Float32Array(cells * cells).fill(NaN);
+  for (let j = 0; j < cells; j++) for (let i = 0; i < cells; i++) if (wet(i, j)) L[j * cells + i] = level(i, j);
+  const mean = (A, i0, i1, j0, j1) => {
+    let sum = 0, k = 0;
+    for (let j = Math.max(0, j0); j <= Math.min(cells - 1, j1); j++) for (let i = Math.max(0, i0); i <= Math.min(cells - 1, i1); i++) { const v = A[j * cells + i]; if (v === v) { sum += v; k++; } }
+    return k ? sum / k : NaN;
+  };
+  for (let pass = 0; pass < 3; pass++) {
+    const next = new Float32Array(L);
+    for (let j = 0; j < cells; j++) for (let i = 0; i < cells; i++) if (L[j * cells + i] === L[j * cells + i]) next[j * cells + i] = mean(L, i - 1, i + 1, j - 1, j + 1);
+    L = next;
+  }
+  const w = cells + 1, H = new Float32Array(w * w);
+  for (let j = 0; j < w; j++) for (let i = 0; i < w; i++) H[j * w + i] = mean(L, i - 1, i, j - 1, j) + 0.15;
   const pos = [];
   for (let j = 0; j < cells; j++) {
     for (let i = 0; i < cells;) {
       if (!wet(i, j)) { i++; continue; }
-      const first = level(i, j);
-      let e = i + 1, low = first;
+      // as long a strip as lies flat, to 3 cm along both its edges
+      const p = j * w + i, q = p + w;
+      let e = i + 1;
       for (; e < cells && wet(e, j) && e - i < maxRun; e++) {
-        const h = level(e, j);
-        if (Math.abs(h - first) > 0.2) break;
-        low = Math.min(low, h);
+        const n = e + 1 - i;
+        let ok = true;
+        for (let k = 1; k < n && ok; k++) ok = Math.abs(H[p + k] - H[p] - (H[p + n] - H[p]) * k / n) < 0.03 && Math.abs(H[q + k] - H[q] - (H[q + n] - H[q]) * k / n) < 0.03;
+        if (!ok) break;
       }
-      const ax = x0 + i * size, bx = x0 + e * size, az = z0 + j * size, bz = az + size, y = low + 0.15;
-      pos.push(ax, y, az, ax, y, bz, bx, y, az, bx, y, az, ax, y, bz, bx, y, bz);
+      const ax = x0 + i * size, bx = x0 + e * size, az = z0 + j * size, bz = az + size, ya = H[p], yb = H[q], yc = H[p + e - i], yd = H[q + e - i];
+      pos.push(ax, ya, az, ax, yb, bz, bx, yc, az, bx, yc, az, ax, yb, bz, bx, yd, bz);
       i = e;
     }
   }

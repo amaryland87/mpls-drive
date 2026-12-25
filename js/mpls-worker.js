@@ -99,6 +99,23 @@ function mapImage(map, x0, z0, tile) {
   return c.transferToImageBitmap();
 }
 
+/** Specks of land wholly in the water, under some 900 m2 (labels, bridges and their shadows on the map), are water; islands stay. */
+function fillWater(surface) {
+  const N = SURF_N, seen = new Uint8Array(N * N), MOST = 240;
+  for (let s = 0; s < N * N; s++) {
+    if (seen[s] || surface[s] === 2) continue;
+    const list = [s];
+    let shut = true;
+    seen[s] = 1;
+    for (let k = 0; k < list.length; k++) {
+      const c = list[k], i = c % N, j = (c / N) | 0;
+      if (!i || !j || i === N - 1 || j === N - 1) shut = false;
+      for (const d of [i ? c - 1 : -1, i < N - 1 ? c + 1 : -1, j ? c - N : -1, j < N - 1 ? c + N : -1]) if (d >= 0 && !seen[d] && surface[d] !== 2) { seen[d] = 1; list.push(d); }
+    }
+    if (shut && list.length <= MOST && !list.some((c) => surface[c] === 0)) for (const c of list) surface[c] = 2;
+  }
+}
+
 async function loadTile({ key, x0, z0, tile, small }) {
   const url = base + 't/' + key;
   const [data, blob] = await Promise.all([
@@ -139,6 +156,9 @@ async function loadTile({ key, x0, z0, tile, small }) {
   for (let j = 0, k = 0; j < SURF_N; j++) for (let i = 0; i < SURF_N; i++, k++) {
     if (surface[k] === 2 && roadOf(x0 + (i + 0.5) * tile / SURF_N, z0 + (j + 0.5) * tile / SURF_N, 2, -1, false)) surface[k] = 1;
   }
+  fillWater(surface);
+  // no street lamp stands in the river (they were on its bridges)
+  if (data.lp) data.lp = data.lp.filter((_, i) => { const k = i - i % 4; return surface[at(data.lp[k] / 10, data.lp[k + 1] / 10)] !== 2; });
   shopsFromHouses(data);
   const built = buildTile(x0, z0, tile, data, isStadium, await sidewalks);
   const atlas = data.sn.length ? signAtlas(data.sn) : null;
