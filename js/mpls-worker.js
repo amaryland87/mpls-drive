@@ -115,7 +115,7 @@ async function loadTile({ key, x0, z0, tile, small }) {
   fitTrees(data, x0, z0, tile, { wetAt: (x, z) => wet[at(x, z)] === 1, grassAt: (x, z) => surface[at(x, z)] === 0, sidewalkAt: await sidewalks, bridges });
   const built = buildTile(x0, z0, tile, data, isStadium, await sidewalks);
   const atlas = data.sn.length ? signAtlas(data.sn) : null;
-  tiles.set(key, { raw: built.raw, atlas });
+  tiles.set(key, { raw: built.raw, atlas, small });
   return {
     type: 'tile', key, image, surface, ground: groundGrid(x0, z0, tile), water: waterArrays(surface, SURF_N, x0, z0, tile), pieces: built.pieces, solids: built.solids, stadium: built.stadium,
     corners: built.corners, streetNames: built.streetNames, mapImage: mapImage(built.map, x0, z0, tile),
@@ -149,7 +149,7 @@ self.onmessage = async ({ data: msg }) => {
     }
     if (msg.type === 'detail') {
       const t = tiles.get(msg.key), T = t?.raw.get(msg.piece);
-      const out = { type: 'detail', key: msg.key, piece: msg.piece, detail: T ? buildDetail(T, t.atlas) : null };
+      const out = { type: 'detail', key: msg.key, piece: msg.piece, detail: T ? buildDetail(T, t.atlas, await sidewalks, t.small) : null };
       if (out.detail) fitLamps(out.detail, T, await sidewalks);   // [Mpls] none standing in a street
       self.postMessage(out, buffersOf(out));
       return;

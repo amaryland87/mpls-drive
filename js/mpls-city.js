@@ -18,6 +18,7 @@ import { createTreeField } from './mpls-trees.js';
 import { createStadium } from './mpls-stadium.js';
 import { ground as sharedGround } from './ground.js';
 import { createParkedCars } from './mpls-parked.js';
+import { createHouses } from './mpls-house-mat.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const SURF_N = 512;
@@ -62,7 +63,8 @@ export async function createCity({ scene, renderer, base, tex, lowPower = false 
   const placeholderArray = () => { const t = new THREE.DataArrayTexture(new Uint8Array([255, 255, 255, 255]), 1, 1, 1); t.needsUpdate = true; return t; };
   const facadeColorTex = texture(placeholderArray());
   const facadeNormalTex = texture(placeholderArray());
-  await loadFacades();
+  const houses = createHouses({ tex, lowPower, anisotropy: MAX_ANISO });    // [Mpls] the houses' own textures and material
+  await Promise.all([loadFacades(), houses.ready]);
   async function loadFacades() {
     const n = lowPower ? 256 : 512;
     const read = (file) => new Promise((res, rej) => {
@@ -589,6 +591,7 @@ export async function createCity({ scene, renderer, base, tex, lowPower = false 
         const m = meshOf(A, mat, cast);
         if (m) out.push(m);
       }
+      if (D.houses) out.push(houses.mesh(D.houses));
       if (D.signs && t.signMat) {
         const m = meshOf(D.signs, t.signMat, false);
         if (m) out.push(m);
@@ -718,6 +721,7 @@ export async function createCity({ scene, renderer, base, tex, lowPower = false 
       stream(focus.x, focus.z);
       streamDetail(camera.position.x, camera.position.z);
       showBridges(camera.position.x, camera.position.z);
+      houses.update(camera.position);
     }
     drain(focus.x, focus.z, !tileAt(focus.x, focus.z));
     stepLampLights(camera);

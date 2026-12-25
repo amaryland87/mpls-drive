@@ -6,6 +6,7 @@
 // Units are metres: x east, z south, y up, centred on 44.966 N, 93.259 W. Heights come from the LiDAR ground grid
 // (setGround), so everything stands on the hills and the streets follow them.
 import { ShapeUtils, Vector2 } from './mpls-shapeutils.js';
+import { buildHouses } from './mpls-houses.js';
 
 export const LAT0 = 44.966, LON0 = -93.259;
 export function cityXZ(lat, lon) {
@@ -69,9 +70,6 @@ const LAYER_M = [[2.4, 3.6], [2.4, 3.6], [3, 3.6], [1.5, 3.6], [4.8, 4.5], [2.4,
   [2.4, 2.9], [2.4, 3.6], [2.4, 3.6], [3, 3.6], [2, 2], [4, 4], [2.4, 1.8], [1, 1], [4, 4], [1.5, 1.5], [1, 1], [2.8, 2.8],
   [2.4, 2.9], [2.4, 2.9], [2.4, 2.9], [2.4, 2.9], [2.4, 2.9], [2.4, 2.9], [2.4, 2.9], [2.4, 2.9]];
 const PLAIN = [9, 10, 11, 3, 9, 6, 6, 6, 6, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 21, 21, 21, 9, 9, 26, 26, 26];
-// [Mpls] A house's walls (bake_tiles.py: flags >> 2): window, door and plain layers for clapboard, stucco, brick, shakes
-const HOUSE_LAYERS = [[LAYER.sidingWin, LAYER.sidingDoor], [LAYER.stuccoWin, LAYER.stuccoDoor], [LAYER.brickHouseWin, LAYER.brickHouseDoor],
-  [LAYER.shakesWin, LAYER.shakesDoor]];
 
 const ROOF_GREY = ['#a8a59e', '#b9b5ad', '#9d9a94', '#c4c0b6', '#8f8d88'].map(color);
 const PAL = { walls: [], houseWall: [], houseRoof: [], boxWall: [], roofs: [] };     // filled from index.json
@@ -80,7 +78,7 @@ export function setPalette(index) {
 }
 // [Mpls] Roof colours come from the aerial photo (bake_tiles.py), which sees a roof's colour; shingles and gravel are
 // darker than that on average in the texture array, so these bring them back up to it.
-const SHINGLE_LIFT = 1.35, GRAVEL_LIFT = 1.5;
+const GRAVEL_LIFT = 1.5;
 const lifted = (c, k) => [Math.min(1, c[0] * k), Math.min(1, c[1] * k), Math.min(1, c[2] * k)];
 const WHITE = color('#f2f1ec'), CONCRETE = color('#c9c5bc'), BRICK = color('#ffffff');
 
@@ -301,117 +299,6 @@ function localFrame(x, z, ang) {
 // The two corners of each side (0 +x, 1 -x, 2 +z, 3 -z) of a box W long and D deep, in local (u, w).
 const SIDES = (W, D) => [[[W / 2, -D / 2], [W / 2, D / 2]], [[-W / 2, D / 2], [-W / 2, -D / 2]],
   [[W / 2, D / 2], [-W / 2, D / 2]], [[-W / 2, -D / 2], [W / 2, -D / 2]]];
-
-/**
- * A pitched or flat roof over a W by D box from height eave to ridge, with a little overhang.
- * kind 1: ridge along the length, 2: ridge across, 3: hipped, 0: flat. End gables take the wall colour.
- */
-function roofGeo(G, P, W, D, eave, ridge, kind, roofCol, wallCol, wallLayer) {
-  const o = 0.35;
-  if (kind === 0 || ridge - eave < 0.3) {
-    const c = [[-W / 2 - 0.15, -D / 2 - 0.15], [W / 2 + 0.15, -D / 2 - 0.15], [W / 2 + 0.15, D / 2 + 0.15], [-W / 2 - 0.15, D / 2 + 0.15]];
-    G.quad(...c.map(([u, w]) => P(u, eave, w)), ...c.map(([u, w]) => [u / 4, w / 4]), LAYER.gravel, ROOF_GREY[0]);
-    return;
-  }
-  // Work in a frame where the ridge runs along u: L long, S the span across it.
-  const across = kind === 2;
-  const L = across ? D : W, S = across ? W : D;
-  const Q = across ? (u, y, w) => P(w, y, -u) : P;
-  const rise = ridge - eave, half = S / 2;
-  const ye = eave - o * rise / half;                         // the eave, dropped by the overhang
-  const slopeLen = Math.hypot(half + o, rise + o * rise / half);
-  const r = kind === 3 ? Math.max(0, (L - S) / 2) : L / 2 + o; // half-length of the ridge
-  const Lo = L / 2 + o;
-  for (const s of [-1, 1]) {
-    // The long slopes: eave edge to ridge.
-    G.quad(Q(-Lo, ye, s * (half + o)), Q(Lo, ye, s * (half + o)), Q(r, ridge, 0), Q(-r, ridge, 0),
-      [-Lo / 2, 0], [Lo / 2, 0], [r / 2, slopeLen / 2], [-r / 2, slopeLen / 2], LAYER.shingles, roofCol);
-    if (kind === 3) {
-      // Hip ends.
-      G.tri(Q(s * Lo, ye, -(half + o)), Q(s * Lo, ye, half + o), Q(s * r, ridge, 0),
-        [-(half + o) / 2, 0], [(half + o) / 2, 0], [0, slopeLen / 2], LAYER.shingles, roofCol);
-    } else {
-      // Gable ends, in the wall's siding.
-      const [, fh] = LAYER_M[wallLayer];
-      G.tri(Q(s * L / 2, eave, -half), Q(s * L / 2, eave, half), Q(s * L / 2, ridge, 0),
-        [0, 0], [S / 2.4, 0], [S / 4.8, rise / fh], PLAIN[wallLayer], wallCol);
-    }
-  }
-}
-
-/**
- * A house: walls with windows (clapboard, stucco, brick or cedar shakes, as the assessor has them), a front door toward
- * the street, its roof (in the aerial photo's colour), maybe a porch and a chimney.
- */
-function houseGeo(G, h) {
-  const [x10, z10, a100, w10, d10, e10, r10, kind, front, wc, rc, flags] = h;
-  const x = x10 / 10, z = z10 / 10, ang = a100 / 100, W = w10 / 10, D = d10 / 10, eave = e10 / 10, ridge = r10 / 10;
-  const P = localFrame(x, z, ang);
-  const [winLayer, doorLayer] = HOUSE_LAYERS[(flags >> 2) & 3];
-  const wallCol = PAL.houseWall[wc], roofCol = lifted(PAL.houseRoof[rc], PAL.roofs.length ? SHINGLE_LIFT : 1);
-  const sides = SIDES(W, D);
-  G.seat(sides.map(([a]) => { const q = P(a[0], 0, a[1]); return [q[0], q[2]]; }));
-  sides.forEach(([a, b], side) => {
-    const A = P(a[0], 0, a[1]), B = P(b[0], 0, b[1]);
-    const pa = [A[0], A[2]], pb = [B[0], B[2]];
-    if (side !== front) { wall(G, pa, pb, 0, eave, winLayer, wallCol); return; }
-    // The front: a door in the middle bay of the ground floor, windows either side.
-    const len = Math.hypot(pb[0] - pa[0], pb[1] - pa[1]);
-    const bays = Math.max(1, Math.round(len / 2.4)), mid = Math.floor(bays / 2), gf = Math.min(eave, 2.9);
-    for (let i = 0; i < bays; i++) {
-      const t0 = i / bays, t1 = (i + 1) / bays;
-      const p0 = [pa[0] + (pb[0] - pa[0]) * t0, pa[1] + (pb[1] - pa[1]) * t0], p1 = [pa[0] + (pb[0] - pa[0]) * t1, pa[1] + (pb[1] - pa[1]) * t1];
-      wall(G, p0, p1, 0, gf, i === mid ? doorLayer : winLayer, wallCol);
-    }
-    if (eave > gf + 0.05) wall(G, pa, pb, gf, eave, winLayer, wallCol);
-  });
-  roofGeo(G, P, W, D, eave, ridge, kind, roofCol, wallCol, winLayer);
-  const R = rand(x10 * 7 + z10 * 13);
-  if ((flags & 1) && kind) {
-    // A brick chimney poking through one slope.
-    const across = kind === 2, half = (across ? W : D) / 2;
-    const off = half * 0.45, at = (across ? D : W) * (R() * 0.5 - 0.25);
-    const base = ridge - (ridge - eave) * off / half - 0.3;
-    const [cxw, , czw] = across ? P(-off, 0, at) : P(at, 0, -off);
-    boxGeo(G, cxw, base, czw, 0.75, ridge + 0.9 - base, 0.75, ang, LAYER.brickRedPlain, LAYER.concPlain, BRICK, CONCRETE);
-  }
-  if ((flags & 2) && front >= 0) {
-    // A front porch: a deck, two posts and a shallow roof.
-    const [a, b] = sides[front];
-    const len = Math.hypot(b[0] - a[0], b[1] - a[1]), pw = Math.min(len * 0.7, 6), pd = 2.2;
-    const nu = front === 0 ? 1 : front === 1 ? -1 : 0, nw = front === 2 ? 1 : front === 3 ? -1 : 0;
-    const mu = (a[0] + b[0]) / 2 + nu * pd / 2, mw = (a[1] + b[1]) / 2 + nw * pd / 2;
-    const [px, , pz] = P(mu, 0, mw);
-    const pang = ang + (nu ? Math.PI / 2 : 0);
-    boxGeo(G, px, 0, pz, pw, 0.45, pd, pang, LAYER.concPlain, LAYER.concPlain, CONCRETE);
-    for (const s of [-1, 1]) {
-      const [qx, , qz] = P(mu + (nw ? s * (pw / 2 - 0.2) : nu * (pd / 2 - 0.2)), 0, mw + (nu ? s * (pw / 2 - 0.2) : nw * (pd / 2 - 0.2)));
-      boxGeo(G, qx, 0.45, qz, 0.16, 2.35, 0.16, ang, LAYER.metal, LAYER.metal, WHITE);
-    }
-    boxGeo(G, px, 2.8, pz, pw + 0.3, 0.18, pd + 0.2, pang, LAYER.siding, LAYER.shingles, wallCol, roofCol);
-  }
-}
-
-/** A detached garage: plain siding, a low gable roof, and its doors on the side that faces the alley. */
-function garageGeo(G, g) {
-  const [x10, z10, a100, w10, d10, h10, wc, door] = g;
-  const x = x10 / 10, z = z10 / 10, ang = a100 / 100, W = w10 / 10, D = d10 / 10, H = h10 / 10;
-  const P = localFrame(x, z, ang);
-  // [Mpls] the wall tint in the low byte, 1 + the roof's colour in the aerial photo above it (bake_tiles.py)
-  const col = PAL.boxWall[wc & 255], seen = (wc >> 8) - 1, eave = Math.max(2.3, H - 0.9);
-  G.seat(SIDES(W, D).map(([a]) => { const q = P(a[0], 0, a[1]); return [q[0], q[2]]; }));
-  SIDES(W, D).forEach(([a, b], side) => {
-    const A = P(a[0], 0, a[1]), B = P(b[0], 0, b[1]);
-    if (side === door) {
-      wall(G, [A[0], A[2]], [B[0], B[2]], 0, Math.min(eave, 2.6), LAYER.garageDoor, col);
-      if (eave > 2.65) wall(G, [A[0], A[2]], [B[0], B[2]], 2.6, eave, LAYER.siding, col);
-    } else {
-      wall(G, [A[0], A[2]], [B[0], B[2]], 0, eave, LAYER.siding, col);
-    }
-  });
-  const roofCol = seen >= 0 && PAL.houseRoof[seen] ? lifted(PAL.houseRoof[seen], SHINGLE_LIFT) : PAL.houseRoof[((wc & 255) + 3) % PAL.houseRoof.length];
-  roofGeo(G, P, W, D, eave, Math.max(eave + 0.5, H), 1, roofCol, col, LAYER.siding);
-}
 
 const FENCE_COLS = ['#b08f6a', '#9c9a94', '#eeeeea', '#8a6e52'].map(color);
 const HEDGE = color('#3d6a34'), STONE = color('#cfc6b5');
@@ -1113,13 +1000,11 @@ function mapShapes(data) {
 }
 
 /**
- * A piece's detail: houses, garages, fences, signs and street furniture (city), streets (road, concrete, brick, walk,
+ * A piece's detail: houses and garages (houses: mpls-houses.js), fences, signs and street furniture (city), streets (road, concrete, brick, walk,
  * curb, trail, paint), sign blades (signs), lamp spots ([x, z, angle, fixture] flat) and tree sites ([x, y, z, h, r] flat).
  */
-export function buildDetail(T, atlas) {
+export function buildDetail(T, atlas, sidewalkAt = null, low = false) {
   const G = new Geo();
-  for (const h of T.h) houseGeo(G, h);
-  for (const g of T.g) garageGeo(G, g);
   T.f.forEach((f, n) => fenceGeo(G, f, n + f[2]));
   const B = { p: [], uv: [] };
   if (atlas) for (const s of T.s) signGeo(G, B, s, atlas);
@@ -1175,7 +1060,7 @@ export function buildDetail(T, atlas) {
     signs = { position, normal: flatNormals(position), uv: Float32Array.from(B.uv) };
   }
   return {
-    city: G.arrays(), road: S.road.arrays(), walk: S.walk.arrays(), curb: S.curb.arrays(), trail: S.trail.arrays(),
+    city: G.arrays(), houses: buildHouses(T, { groundH, PAL, sidewalkAt, low }), road: S.road.arrays(), walk: S.walk.arrays(), curb: S.curb.arrays(), trail: S.trail.arrays(),
     concrete: S.concrete.arrays(), brick: S.brick.arrays(),
     paint: S.paint.arrays(), signs, lamps: Float32Array.from(lamps), trees: Float32Array.from(trees),
   };
